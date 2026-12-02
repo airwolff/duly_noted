@@ -20,6 +20,9 @@ export type MeetingStatus =
   | 'published'
   | 'failed';
 
+// meetings.source (CHECK meetings_source_check). ADR 0026.
+export type MeetingSource = 'youtube' | 'ths';
+
 export interface Database {
   public: {
     Tables: {
@@ -102,6 +105,7 @@ export interface Database {
           uploads_playlist_id: string | null;
           ingest_since_days: number;
           auto_promote: boolean;
+          ths_location_id: number | null;
         };
         Insert: {
           id?: string;
@@ -114,6 +118,7 @@ export interface Database {
           min_duration_seconds?: number;
           ingest_since_days?: number;
           auto_promote?: boolean;
+          ths_location_id?: number | null;
         };
         Update: {
           id?: string;
@@ -126,6 +131,7 @@ export interface Database {
           min_duration_seconds?: number;
           ingest_since_days?: number;
           auto_promote?: boolean;
+          ths_location_id?: number | null;
         };
         Relationships: [];
       };
@@ -134,7 +140,7 @@ export interface Database {
           id: string;
           board_id: string;
           status: MeetingStatus;
-          youtube_id: string;
+          youtube_id: string | null;
           meeting_date: string | null;
           last_error: string | null;
           created_at: string;
@@ -147,12 +153,18 @@ export interface Database {
           failed_at: string | null;
           summary: string | null;
           summary_generated_at: string | null;
+          source: MeetingSource;
+          ths_location_id: number | null;
+          ths_stream_id: number | null;
+          ths_hls_url: string | null;
+          // Generated column (stored); never written.
+          ths_page_url: string | null;
         };
         Insert: {
           id?: string;
           board_id: string;
           status?: MeetingStatus;
-          youtube_id: string;
+          youtube_id?: string | null;
           meeting_date?: string | null;
           last_error?: string | null;
           created_at?: string;
@@ -165,12 +177,16 @@ export interface Database {
           failed_at?: string | null;
           summary?: string | null;
           summary_generated_at?: string | null;
+          source?: MeetingSource;
+          ths_location_id?: number | null;
+          ths_stream_id?: number | null;
+          ths_hls_url?: string | null;
         };
         Update: {
           id?: string;
           board_id?: string;
           status?: MeetingStatus;
-          youtube_id?: string;
+          youtube_id?: string | null;
           meeting_date?: string | null;
           last_error?: string | null;
           created_at?: string;
@@ -183,6 +199,10 @@ export interface Database {
           failed_at?: string | null;
           summary?: string | null;
           summary_generated_at?: string | null;
+          source?: MeetingSource;
+          ths_location_id?: number | null;
+          ths_stream_id?: number | null;
+          ths_hls_url?: string | null;
         };
         Relationships: [];
       };
@@ -305,6 +325,19 @@ export interface Database {
           duration_seconds: number | null;
         }[];
       };
+      claim_pending_meeting_v2: {
+        Args: Record<string, never>;
+        Returns: {
+          id: string;
+          board_id: string;
+          source: MeetingSource;
+          youtube_id: string | null;
+          ths_hls_url: string | null;
+          ths_page_url: string | null;
+          title: string | null;
+          duration_seconds: number | null;
+        }[];
+      };
       auto_promote_for_board: {
         Args: { p_board_id: string };
         Returns: number;
@@ -328,7 +361,7 @@ export interface Database {
           board_id: string;
           title: string | null;
           meeting_date: string | null;
-          youtube_id: string;
+          youtube_id: string | null;
         }[];
       };
       complete_summarization: {

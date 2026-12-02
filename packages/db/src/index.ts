@@ -12,4 +12,4 @@ export type {
 export { createServiceClient } from './service-client.js';
 export type { ServiceClientConfig } from './service-client.js';
 
-export type { Database, Json } from './types.js';
+export type { Database, Json, MeetingSource } from './types.js';

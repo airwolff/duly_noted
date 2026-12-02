@@ -6,7 +6,7 @@ Four surfaces:
 
 - **Cloudflare Pages** — Next.js (App Router) web app at `dulynoted.report`. Stateless. Reader UI and admin UI. No webhook receivers, no long-running compute.
 - **Supabase Pro** — Postgres (data, RLS, pgvector), Auth (magic link), Storage (audio + transcript artifacts), and Edge Functions (Deno runtime) for vendor webhook receivers and user-facing API endpoints (e.g. search).
-- **Render** — `apps/worker` Background Worker (Starter, $7/mo) running the ingestion and pipeline state machine; `apps/worker-cron` Cron Job ($1/mo) discovering new YouTube uploads hourly.
+- **Render** — `apps/worker` Background Worker (Starter, $7/mo) running the ingestion and pipeline state machine; `apps/worker-cron` Cron Job ($1/mo) discovering new YouTube uploads and new Town Hall Streams archive rows hourly (ADR 0026).
 - **AssemblyAI** — managed ASR vendor, Universal-3 Pro tier. Receives signed Supabase Storage URLs; calls back to a Supabase Edge Function on completion.
 - **OpenAI** — embedding-model vendor (`text-embedding-3-small`, 1536 dims). Called from `apps/worker` for index-time embedding generation; called from `supabase/functions/search` for query-time embedding generation. Not called from the web app.
 
@@ -91,6 +91,8 @@ Per-surface secret list:
 
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are exposed automatically inside Edge Functions via `Deno.env.get('SUPABASE_URL')` and `Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')`; no manual secret-set required for those two.
 
+Town Hall Streams ingestion (ADR 0026) adds no secret: THS discovery and extraction use public pages and playlists with no key, and no proxy.
+
 Every app validates its env at startup with Zod and fails loudly. `.env.example` is checked in with placeholders and kept in sync as new keys are added. `.env.local` is gitignored.
 
 ## CI/CD
@@ -113,7 +115,7 @@ Every app validates its env at startup with Zod and fails loudly. `.env.example`
 | Domain (dulynoted.report)          | ~$1      | ~$12      |
 | **Total fixed**                    | **~$34** | **~$408** |
 
-Variable cost (ASR, LLM, embeddings, egress) is set in Stages 2, 4, 6, 9.
+Variable cost (ASR, LLM, embeddings, egress) is set in Stages 2, 3 (THS bandwidth), 4, 6, 9.
 
 ## Changelog note for KB
 
@@ -222,6 +224,51 @@ Town Meeting and Planning Board content on the same channel are separate board e
 - AssemblyAI submission rejected: same handling — `status = 'failed'`, vendor error in `last_error`.
 
 **Locked decisions:** see ADRs 0011–0013. ADR 0019 covers the residential-proxy egress path layered on top of the yt-dlp extraction decision.
+
+## Town Hall Streams source (ADR 0026)
+
+Thomaston, Union and Searsport publish on Town Hall Streams (THS), not YouTube. THS has no API, RSS or pagination; each town has one server-rendered archive page. A meeting's row in `meetings` carries `source = 'ths'` and the THS identity columns instead of `youtube_id` (see "THS source schema deltas" under Stage 5).
+
+**Discovery (worker-cron, hourly, same run as YouTube).** Per THS location, not per board:
+
+- `GET https://townhallstreams.com/town.php?id={boards.ths_location_id}`: one request per location per run, shared by every board on that location.
+- Parse each archive row (`stream.php?location_id=L&id=N`, title, "Month DD, YYYY - … (EST)"). The "(EST)" label is static, so only the date is used, parsed by the existing `meeting-date.ts` text parser. Every scraped value is Zod-validated. A page that has stream links but yields no valid rows (a layout change) throws and inserts nothing.
+- Skip rows dated after today (America/New_York) without a request.
+- Assign each remaining row to the first board, in `created_at` order, whose `title_pattern` matches and whose `ingest_since_days` horizon covers the row's date. Drop rows already in `meetings`.
+- For each new row, up to 20 per location per run:
+  1. `GET` the `stream.php` page and extract the master playlist URL. Skip the `sample.mp4` placeholder and normalise an explicit `:443`.
+  2. `GET` the master playlist. A 404 means no recording yet; skip it, and a later run picks it up.
+  3. `GET` the chunklist and require `#EXT-X-ENDLIST`.
+  4. Insert at `status = 'discovered'` with `duration_seconds` = the sum of `#EXTINF`.
+- `auto_promote_for_board()` then applies unchanged.
+- Requests use a generic User-Agent with no project or personal identifiers.
+
+**Extraction (worker).** `claim_pending_meeting_v2()` returns `source`. For THS, ffmpeg reads the stored master playlist directly, using the same transcode arguments as YouTube audio, mono 24 kbps opus at ~11 MB/hour:
+
+```
+ffmpeg -nostdin -rw_timeout 30000000 -i '{ths_hls_url}' -vn -ac 1 -c:a libopus -b:a 24k -vbr constrained -application voip '{path}'
+```
+
+There's no intermediate video file, no yt-dlp (the pinned yt-dlp has no THS extractor and its generic extractor picks the wrong URL) and no proxy. If the stored URL returns 404, the worker re-scrapes `ths_page_url` once and retries with the fresh URL before failing through the normal fail path.
+
+**Failure modes (THS).**
+
+- **Recording not yet available (404):** discovery skips it and a later hourly run retries.
+- **Stored URL changed (404 at extract time):** one re-scrape, then `failed` with `last_error`, and a manual reset (no automatic retry).
+- **Retention expiry or takedown:** after publication the reader shows a "no longer available on Town Hall Streams" state (Stage 8). Before extraction, the meeting fails like the case above.
+- **Archive layout change:** the cron run throws for that location and inserts nothing. Other locations and YouTube boards still run.
+- **THS blocks datacenter IPs:** extraction and discovery fail. The proxy is not a fallback; routing THS through it is a cost-model decision (full-video pulls at per-GB rates).
+
+**Cost expectation (THS).** No new vendor and no new secret. ASR and LLM cost per meeting are the same as YouTube.
+
+Each extraction downloads the full muxed video (THS offers no audio-only rendition) to produce the opus file: about 0.5–1.2 GB for a recent meeting, up to 2.4 GB for older high-bitrate Union recordings. These downloads go direct, never through the per-GB residential proxy.
+
+Render bandwidth: Render's bandwidth page (render.com/docs/outbound-bandwidth, read 2026-12-02) lists inbound traffic as unbilled. It also lists "service-initiated" traffic as billed. Its stated rates are 5 GB/month included on Hobby and 25 GB on Pro, then $0.15/GB.
+
+The page doesn't say which rule covers the response bytes of a download the worker starts:
+
+- **Worst case**, if they count: about $0.08–0.18 per recent meeting once past the allowance. At three Select Boards' ~6 meetings/month, that's roughly $1/month.
+- **How to confirm:** after the first THS extraction, check the worker's Outbound Bandwidth metric, which Render breaks out by traffic type.
 
 ---
 
@@ -724,6 +771,57 @@ Verify the existing FK `memberships.user_id → auth.users.id` has `ON DELETE CA
 
 **Pass 2 status.** No change. Remaining deferred from prior slices unchanged.
 
+## THS source schema deltas
+
+Migration `20261202120000_ths_source_expand.sql` (ADR 0026), backwards-compatible with the previously deployed worker, cron and web. Every new column is nullable or has a constant default. Existing rows are all YouTube rows and satisfy the new CHECKs unchanged.
+
+**boards.**
+
+```sql
+alter table public.boards add column ths_location_id int;
+-- boards_ths_location_id_positive: ths_location_id is null or > 0
+-- boards_single_source: youtube_channel_id is null or ths_location_id is null
+```
+
+**meetings.**
+
+```sql
+alter table public.meetings add column source text not null default 'youtube';  -- check in ('youtube','ths')
+alter table public.meetings
+  add column ths_location_id int,
+  add column ths_stream_id int,
+  add column ths_hls_url text;                       -- scraped master playlist URL
+alter table public.meetings add column ths_page_url text generated always as (
+  case when ths_location_id is not null and ths_stream_id is not null
+    then 'https://townhallstreams.com/stream.php?location_id=' || ths_location_id::text || '&id=' || ths_stream_id::text
+  end) stored;
+alter table public.meetings alter column youtube_id drop not null;
+-- meetings_source_ids: youtube rows have youtube_id and no ths_*; ths rows have
+--   ths_location_id, ths_stream_id and ths_hls_url and no youtube_id
+-- meetings_ths_stream_unique: unique (ths_location_id, ths_stream_id)
+```
+
+`source` is text with a CHECK, not a Postgres enum, so a later source is a constraint swap. `meetings_youtube_id_unique` stays.
+
+**RPCs.**
+
+- **`claim_pending_meeting()`** keeps its signature, security mode and grants. It now claims only `source = 'youtube'`, so a pre-THS worker build can never claim a THS row.
+- **`claim_pending_meeting_v2()`** (new, SECURITY DEFINER, service_role only) uses the same `FOR UPDATE SKIP LOCKED` claim. It returns `(id, board_id, source, youtube_id, ths_hls_url, ths_page_url, title, duration_seconds)`.
+- **Contract step:** a later migration drops `claim_pending_meeting()` once the deployed worker build calls v2.
+- **Unchanged:** `claim_summarizing_meeting()` (its `youtube_id` is null for THS rows and unused) and `auto_promote_for_board()`.
+
+**GRANTs.**
+
+```sql
+grant select (source, ths_hls_url, ths_page_url) on public.meetings to anon;
+revoke all on function public.claim_pending_meeting_v2() from public, anon, authenticated;
+grant execute on function public.claim_pending_meeting_v2() to service_role;
+```
+
+`authenticated` has table-level SELECT on `meetings` and `service_role` has ALL, so both cover the new columns. `ths_location_id` and `ths_stream_id` stay internal for anon, because `ths_page_url` carries them.
+
+**Data, not migration.** THS towns and boards (`ths_location_id`, `title_pattern`, `min_duration_seconds`, `ingest_since_days`, `auto_promote`) are applied by hand in the SQL Editor. They go in only after the worker, cron and reader changes are live; the board rows are the on-switch.
+
 ---
 
 # Stage 7 — auth subset (as built)
@@ -833,15 +931,21 @@ Meeting URLs use `meeting.id` (uuid) rather than a slug. `meetings` carries no h
 - Board list — reads `boards WHERE town_id = ?`.
 - Meeting list — reads `meetings WHERE board_id = ? AND status = 'published'`, ordered `meeting_date DESC`. Each row shows date, title, segment count.
 - Meeting page (hybrid layout):
-  - Header: meeting title, `meeting_date`, board name, town name, link to the YouTube source video.
+  - Header: meeting title, `meeting_date`, board name, town name, link to the source video (the YouTube watch page, or the Town Hall Streams `stream.php` page for `source = 'ths'`).
   - Summary block: `meetings.summary` rendered as prose at the top.
   - Segments list: rows ordered by `sequence_order` (with `id` as a stable secondary key for any duplicate-order anomaly). Each segment renders as a card containing: title, marker_type badge, description, an embedded YouTube iframe deep-linked to the segment start, and the segment's `transcript_excerpt` (collapsed by default).
 
-The hybrid layout matches the locked product decision: summary at top, chaptered segments below, YouTube timestamp links as the V1 verification surface.
+The hybrid layout matches the locked product decision: summary at top, chaptered segments below, source-video timestamp links (YouTube `?start=`, or our own player seeking a Town Hall Streams stream) as the V1 verification surface.
 
-**YouTube embed pattern.** Per-segment iframe with `?start={start_time_seconds}` in the URL, not page-level embed with JS-driven `seekTo`. Per `kb_video-timestamp-linking-ux_2026-04-29_v1` (parts: `implementation-patterns`, `tos-findings`, `ux-reference`): the `?start=` parameter is documented and reliable, and the IFrame API ready handshake required for `seekTo` adds implementation surface that the V1 verification-surface intent does not need. `?start=` resolves within ~2 seconds of the requested timestamp due to keyframe alignment; segment boundaries are already approximate at the ~30-second granularity the segmenter produces, so the keyframe drift is within tolerance.
+**YouTube embed pattern.** As built, one sticky player per meeting page. Each agenda item's play button remounts the iframe with that segment's `?start={start_time_seconds}`, rather than seeking through JS-driven `seekTo` (`apps/web/CLAUDE.md` §5). This replaced the original one-iframe-per-segment design, which loaded ~30–40 players on page open. Per `kb_video-timestamp-linking-ux_2026-04-29_v1` (parts: `implementation-patterns`, `tos-findings`, `ux-reference`): the `?start=` parameter is documented and reliable, and the IFrame API ready handshake required for `seekTo` adds implementation surface that the V1 verification-surface intent does not need. `?start=` resolves within ~2 seconds of the requested timestamp due to keyframe alignment; segment boundaries are already approximate at the ~30-second granularity the segmenter produces, so the keyframe drift is within tolerance.
 
-**B3 — YouTube unavailability handling.** The per-segment iframe is wrapped in a client component that listens for IFrame API `onError` events. On codes 100 (video removed), 101/150 (embedding disabled by owner), or 153 (live stream unavailable; rare for our corpus), the wrapper renders a fallback panel in place of the bare YouTube error UI: a status line ("Video unavailable"), the segment's `transcript_excerpt` un-collapsed (it becomes the only content surface), and a link to the YouTube watch page (which can still work when embedding is disabled — the user can verify directly). The wrapper does not mutate the database; only the player surface degrades. Per `kb_video-timestamp-linking-ux_2026-04-29_v1_youtube-unavailability`, the IFrame API does not distinguish "removed" from "made private," so the fallback copy stays generic.
+**B3 — YouTube unavailability handling.** The iframe is wrapped in a client component that listens for IFrame API `onError` events. On codes 100 (video removed), 101/150 (embedding disabled by owner), or 153 (live stream unavailable; rare for our corpus), the wrapper renders a fallback panel in place of the bare YouTube error UI: a status line ("Video unavailable"), the segment's `transcript_excerpt` un-collapsed (it becomes the only content surface), and a link to the YouTube watch page (which can still work when embedding is disabled — the user can verify directly). The wrapper does not mutate the database; only the player surface degrades. Per `kb_video-timestamp-linking-ux_2026-04-29_v1_youtube-unavailability`, the IFrame API does not distinguish "removed" from "made private," so the fallback copy stays generic.
+
+**Town Hall Streams player (ADR 0026).** THS has no embeddable player with a start parameter, so THS meetings play the stored master playlist in one persistent `<video>` element. CORS on THS playlists and segments is `*`.
+
+- **Loading:** Safari plays HLS natively. Other browsers load hls.js through a dynamic import, so the library is fetched only on THS meeting pages.
+- **Seeking:** agenda play buttons and `#segment-` links set `currentTime` to the segment start. They don't remount, because HLS has no `?start=` equivalent and a remount would re-fetch the manifest and rebuffer.
+- **Dead stream:** when the manifest fails to load (retention expiry, takedown), the player is replaced by a fallback panel mirroring B3. It reads "Source video no longer available on Town Hall Streams" and shows the cued timestamp, the cued excerpt and a link to the THS page. The agenda keeps printing each item's timestamp; the transcript, summary and excerpts stay readable. Searsport's archive keeps about 14.5 months, so this state is expected for older Searsport meetings.
 
 **Auth integration.** Reuses Stage 7 wiring. `apps/web/middleware.ts` refreshes the Supabase session cookie on every non-asset request and redirects unauthenticated requests to `/login` from any route outside `/login`, `/auth/callback`, and Next.js asset paths. Server components read via `createServerClient` from `@supabase/ssr`; client components are used only where interactivity demands (the iframe-error wrapper, the optional collapsed-transcript toggle).
 
@@ -859,6 +963,7 @@ The hybrid layout matches the locked product decision: summary at top, chaptered
 - Empty segments list on a published meeting: renders the summary alone with a note that no segments are available. Should not occur post-Slice-3 (the segmenter writes ≥1 segment or fails the row); guarded so a partial-write edge case does not break the page.
 - Transient Supabase auth-refresh failure mid-page: middleware catches, redirects to `/login`. The user re-authenticates and lands back at the requested URL via the `redirectTo` param.
 - YouTube iframe error: B3 fallback above.
+- THS stream unavailable: the Town Hall Streams dead-stream panel above.
 - Segment ordering anomaly (duplicate `sequence_order`): rendered in `(sequence_order, id)` order to keep the page deterministic across loads.
 
 **Email provider for magic-link delivery.** Slice 5 closes the Stage 7 deferral. Provider as-built: Supabase built-in SMTP. The built-in tier was sufficient through slice build (no real auth volume yet) and a future slice migrates to custom SMTP if production volume demands.
