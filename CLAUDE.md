@@ -147,6 +147,13 @@ Always run `pnpm -r typecheck && pnpm -r test && pnpm -r lint && pnpm format:che
 - No background work in `apps/web`. Cloudflare Pages cannot run long-lived processes. Anything that takes more than the request lifecycle goes to the worker.
 - `apps/worker-cron` must use the `playlistItems.list` + `videos.list` pattern for video discovery; `search.list` (100 quota units/call) is forbidden. The uploads playlist ID is `UU` + the rest of the channel ID, computed at the column level — no `channels.list` call needed at scan time.
 - Cron scans honor the per-board `boards.ingest_since_days` horizon: any `playlistItems.list` result with `snippet.publishedAt < now() - boards.ingest_since_days` is skipped, and pagination short-circuits the moment a stale item appears (the playlist orders most-recent-first). Default horizon is 365 days; per-board override is data-only.
+- Town Hall Streams discovery in `apps/worker-cron` (ADR 0026):
+  - **Archive fetch:** one request per THS location per run (`town.php?id=<boards.ths_location_id>`), shared by every board on that location, never one per board.
+  - **Probes:** the `stream.php` page, master playlist and chunklist are fetched only for rows that are new, match a board's `title_pattern` inside its `ingest_since_days` horizon, and are not dated in the future.
+  - **Insert condition:** insert only when the master playlist returns 200 and the chunklist ends with `#EXT-X-ENDLIST`. A 404 is skipped and left for a later run.
+  - **Validation:** every scraped value (ids, title, date, URLs, `#EXTINF` durations) is Zod-validated. A layout change must throw and insert nothing.
+  - **Requests:** use a generic User-Agent with no project or personal identifiers.
+- THS discovery and extraction never go through the residential proxy (`YT_DLP_PROXY_URL`). Full-video pulls at per-GB proxy rates are a cost-model change that needs Andy's approval. If THS blocks Render's IPs, stop and raise it.
 - yt-dlp version is pinned in `apps/worker/Dockerfile` via build arg. ffmpeg version comes from the pinned base image. Bumps are intentional commits, not lockfile drift.
 - All worker queue reads use `SELECT ... FOR UPDATE SKIP LOCKED` followed by an atomic `UPDATE meetings SET status = ...` on the locked row. Read-then-write without the lock is a bug.
 - Do not commit `.env*` files except `.env.example`. Real secrets live in Cloudflare, Render, and Supabase dashboards.
@@ -162,10 +169,10 @@ Always run `pnpm -r typecheck && pnpm -r test && pnpm -r lint && pnpm format:che
 
 If a request asks for any of the following, stop and confirm before proceeding. These are deferred to v2 by explicit decision:
 
-- Multi-LLM consensus verification or claim grounding beyond inline transcript excerpts with YouTube timestamp links.
+- Multi-LLM consensus verification or claim grounding beyond inline transcript excerpts with source-video timestamp links.
 - Email digest, alerting, or any push-notification surface.
-- Public API or third-party integrations beyond YouTube ingest.
-- Video sources other than YouTube (Vimeo, Granicus, CivicPlus, Town Hall Streams, direct MP4).
+- Public API or third-party integrations beyond YouTube and Town Hall Streams ingest.
+- Video sources other than YouTube and Town Hall Streams (Vimeo, Granicus, CivicPlus, direct MP4). Town Hall Streams was approved 2026-12-01 (ADR 0026).
 - Additional publications beyond the single tenant configured at launch. The schema is multi-tenant; the deployment is not.
 - Full-text or semantic search backends other than what `SPEC.md` specifies for v1 (Postgres FTS + pgvector + SQL RRF per ADR 0021).
 - Embedding models other than OpenAI `text-embedding-3-small` at v1 (ADR 0022). Switching to a different model is a SPEC + ADR change, not a code change.

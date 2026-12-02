@@ -61,9 +61,13 @@ export default async function MeetingPage({
 
   const meeting = data as unknown as MeetingWithSegments | null;
   if (!meeting) notFound();
+  // Town Hall Streams meetings carry no youtube_id (ADR 0026). Until the reader
+  // has an HLS player, 404 them rather than render a broken YouTube embed.
+  const youtubeId = meeting.youtube_id;
+  if (!youtubeId) notFound();
 
   const segments = sortSegments(meeting.segments ?? []);
-  const youtubeWatch = `https://www.youtube.com/watch?v=${meeting.youtube_id}`;
+  const youtubeWatch = `https://www.youtube.com/watch?v=${youtubeId}`;
   const date = formatMeetingDate(meeting.meeting_date);
   const meta = [formatDuration(meeting.duration_seconds), `${segments.length} agenda items`].filter(
     Boolean,
@@ -82,7 +86,7 @@ export default async function MeetingPage({
         ]}
       />
       <MeetingPlayer
-        youtubeId={meeting.youtube_id}
+        youtubeId={youtubeId}
         segments={segments.map((s) => ({
           id: s.id,
           title: s.title,

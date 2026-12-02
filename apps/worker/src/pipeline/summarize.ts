@@ -46,7 +46,8 @@ interface ClaimedSummarizingMeeting {
   board_id: string;
   title: string | null;
   meeting_date: string | null;
-  youtube_id: string;
+  // Null for Town Hall Streams meetings (ADR 0026). Not read here.
+  youtube_id: string | null;
 }
 
 interface BoardLookupRow {
