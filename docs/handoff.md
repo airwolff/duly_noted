@@ -1,157 +1,238 @@
-# Handoff — `main` — 2026-11-05
+# Handoff — `feat/ths-schema-docs` — 2026-12-03
 
-Read `CLAUDE.md` and `SPEC.md` first, then this file. Treat `docs/sprint.md` as out of date: it
-predates PRs #20–#31 and still lists flipping `public_read` as outstanding.
+Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
+`docs/spikes/ths-build-prompt.md` (the task brief), ADR
+`docs/adr/0026-town-hall-streams-source.md`, and the approved plan at
+`/Users/andywolff/.claude/plans/glittery-bouncing-pillow-of-0c836c76-69af-42fd-8ac9-15fef4841f93.md`.
+The plan lists the files for each PR and holds the board-seed SQL. `docs/sprint.md` holds the
+ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-app audit last.
 
 ---
 
 ## ▶ Resume here
 
-**The neutral public demo is live, and nothing is mid-deploy.** It's at
-<https://duly-noted.pages.dev/demo>: publication "Duly Noted Demo", `public_read = true`, 10
-meetings published. `main` is at `bcf0847`, with no open PRs.
+**Building Town Hall Streams (THS) ingestion for Thomaston, Union and Searsport. PR1 of 4 is open
+and waiting for the user's review:
+[PR #32](https://github.com/airwolff/duly_noted/pull/32)** (branch `feat/ths-schema-docs`, commit
+`fcb6e5c`). PR CI is green. It is **not merged**, so its migration is not in cloud:
+`meetings.source` returns `42703 column meetings.source does not exist`.
 
-**Single next action:** when the user returns, ask whether to make the GitHub repo private (first
-open decision below). They chose to leave it public for now, so do not change it unprompted.
+**Single next action:** ask the user about #32. If they merged it, check the migration landed
+(see Next steps 1), then build **PR2, worker extraction**, on a new branch `feat/ths-worker` from
+`main`. If #32 is still open, ask whether to stack PR2 on `feat/ths-schema-docs` or wait.
 
-**No blocker.** The worker is believed suspended, so no new meetings get processed; that is
-deliberate and the demo does not need it.
+**One blocker to raise before PR3 (cron):** `worker-cron` looks dead. No `meetings` row has been
+created since `2026-10-31T21:14Z`, although four YouTube boards have 365-day horizons. The user
+needs to check the Render cron dashboard. See Live state.
 
-## What happened this session
+**Pipeline:** the Render worker is suspended (the user's statement, not seen). Nothing is being
+processed, which is deliberate.
 
-The user wants to show the product to other publications, including through a contact selling in
-another state, so the previous client's identity had to come out of the app and current files.
+## What happened this session (2026-12-01 → 12-03)
 
-- **[PR #30](https://github.com/airwolff/duly_noted/pull/30), `d3cb487`:** renamed the publication
-  through `supabase/migrations/20261105120000_rename_publication_to_demo.sql`, which matches on id
-  so the old name never enters the file. Updated the seed and test fixtures. Replaced client, staff
-  and region-specific wording in docs and comments, and renamed ADR 0015 to
-  `docs/adr/0015-marker-taxonomy.md`. No behavior changes.
-- **[PR #31](https://github.com/airwolff/duly_noted/pull/31), `bcf0847`:** pinned `supabase/setup-cli`
-  to `2.122.1` in `migrate.yml` and `deploy-functions.yml`. On `version: latest`, CLI 3.0.0 failed
-  both workflows on the #30 merge with:
-  `[inbucket] in supabase/config.toml is no longer supported. Use [local_smtp] instead.`
-
-Old `/{previous-slug}/...` links now return 404 by design. There is no redirect, because one would
-keep the name in the code.
+- **Step 0 (Render egress gate) passed on 2026-12-02.** Two one-off jobs ran on the suspended worker
+  service `srv-d7t5s867r5hc738samb0`, with no proxy:
+  - `job-dc80j4mk1f9s73bg2sg0`: `curl -sI -A Mozilla/5.0 https://townhallstreams.com/towns/union_me`
+    returned `HTTP/2 200`.
+  - `job-dc80j4om7kps73f9r4b0`: `ffmpeg -nostdin -t 30 -i https://cdn.townhallstreams.com/vod/_definst_/mp4:union_me/2026-11-17_7879809_Select_Board.mp4/playlist.m3u8 -vn -ac 1 -c:a libopus -b:a 24k /tmp/t.opus`
+    gave `size= 82kB time=00:00:30.01 bitrate= 22.4kbits/s speed=20.4x`, exit 0.
+  - The user ran the Render API calls from their own Terminal, so the key never entered the session.
+    The worker was not resumed.
+- **Plan approved.** Four PRs, each stopping for review, then the board seed, then a contract
+  migration. Details are in the plan file and in the PR #32 description.
+- **PR #32 opened**, containing:
+  - Migration `supabase/migrations/20261202120000_ths_source_expand.sql`. It adds
+    `boards.ths_location_id`; on `meetings` it adds `source`, `ths_location_id`, `ths_stream_id`,
+    `ths_hls_url` and a generated `ths_page_url`, and makes `youtube_id` nullable. It restricts the
+    legacy `claim_pending_meeting()` to YouTube, adds `claim_pending_meeting_v2()`, and grants anon
+    the new columns.
+  - ADR 0026.
+  - SPEC updates: the Stage 3 THS section, "THS source schema deltas", and the Stage 8 player
+    section.
+  - `CLAUDE.md` §6 and §7 edits, and `apps/web/CLAUDE.md` §5 "Video players".
+  - The `packages/db/src/types.ts` delta, and a temporary `notFound()` in
+    `apps/web/src/app/[publication]/[town]/[board]/[meeting]/page.tsx` when `youtube_id` is null.
 
 ## What's verified vs assumed
 
-**Verified on 2026-11-05 (queried or probed):**
+**Verified (observed):**
 
-- Cloud `publications` has one row: `eaad9df3-6404-4372-a238-6321704405f5`, slug `demo`, name
-  `Duly Noted Demo`, `public_read = true`.
-- On `bcf0847`, Migrate, Deploy Edge Functions, CI and Cloudflare Pages all succeeded. The Migrate
-  log shows the migration applied.
-- Signed out: `/demo`, `/demo/lincolnville`, `/demo/lincolnville/select-board` and `/demo/rockport`
-  return 200, `/demo/admin/members` returns 307 to `/login`, and the old slug returns 404.
-- The old client name has 0 matches across the 17 public pages linked from `/demo`.
-- `segments.title`, `segments.description`, `meetings.title` and `meetings.summary` have no case-
-  insensitive match for the client's short name. Transcripts were not searched.
-- `git grep` found no client, staff or county names in tracked files before #30 merged.
-- The repo is `PUBLIC`.
+- On #32, the four repo gates exit 0. Tests: shared 61, worker-cron 44, worker 46, web 57, db 2
+  passed with 9 skipped (live-Supabase suites).
+- GitHub checks on #32 pass: CI `build`, `functions-deploy-coverage`, Cloudflare Pages and
+  GitGuardian.
+- **Migration logic: 30 of 30 checks** pass in scratch PGlite (Postgres 16 WASM). The setup was
+  the current `boards`/`meetings` subset plus Supabase roles and grants, with the file applied
+  verbatim. The checks cover:
+  - the CHECKs and the unique key
+  - v1 skipping a THS row and v2 claiming it
+  - anon column grants
+  - function EXECUTE limited to service_role, even with simulated Supabase default grants
+- **Cloud has not been touched by #32.** `meetings.source` doesn't exist.
+- **Live THS site, 2026-12-02:**
+  - `town.php?id=141|140|175` serves 646, 371 and 50 rows.
+  - The archive-row markup, the static "(EST)", `:443` in some stream URLs, the `sample.mp4` on a
+    `streamlock.net` host, and `#EXT-X-ENDLIST` on finished chunklists, all as recorded in ADR 0026.
+- **The seed regexes** were run against every real title. They match 145, 138 and 30 rows. All
+  candidate nights and Searsport's `test` row are excluded.
 
 **Assumed or not checked:**
 
-- Render worker suspended and worker-cron running: from the user's notes on 2026-11-05, not seen in
-  the dashboard. The newest `meetings` row was created `2026-10-31T21:14Z`, which doesn't prove the
-  cron is alive.
-- Supabase on the Free plan: from the same notes. `SPEC.md` and `CLAUDE.md` still say Pro.
-- Supabase Auth email templates and site name: not checked, and they may still carry the old name.
-- `supabase db reset` was **not** run with the migration, because Docker was down. It applied
-  cleanly in cloud, but the local no-op path and reseed are unexercised.
-- Why the Cloudflare build failed on `d3cb487`: logs never read. It passed on the next commit.
+- **The PR1 migration has never run on real Supabase.** CI Migrate on merge is its first apply.
+  There's no Docker on PATH here, so `supabase db reset` wasn't run.
+- **Render bandwidth billing for worker downloads.** render.com/docs/outbound-bandwidth (read
+  2026-12-02) lists inbound as free and "service-initiated" as billed. It's unclear which applies.
+- **Worker suspended, cron running:** both from the user, not seen. The cron evidence suggests it
+  isn't running (Live state).
+- **Supabase plan.** It's on the Free plan per the user. `SPEC.md` and `CLAUDE.md` still say Pro.
 
-## Live state
+## Live state (cloud, queried 2026-12-03)
 
-Meeting counts: 10 `published`, 36 `discovered`, 30 `failed`, 1 `extracting`, 1 `review`. All 4
-boards have `auto_promote = false`, across towns `lincolnville` and `rockport`.
+**Counts:** 10 `published`, 36 `discovered`, 30 `failed`, 1 `extracting`, 1 `review`, unchanged since
+2026-11-05.
 
-Published:
+**Boards:** four, all with `auto_promote = false` and `ingest_since_days = 365`:
 
-| Meeting ID                             | Date       | Title                                          |
-| -------------------------------------- | ---------- | ---------------------------------------------- |
-| `c84f2c62-fc1e-46ce-86ef-64c326c1c8f6` | 2026-10-22 | 2026 10 22 Planning board                      |
-| `31161e9f-137c-4b1e-b523-742e7e1fcdb8` | 2026-09-14 | 2026-09-14 - Select Board Meeting              |
-| `8e31c6df-c776-4776-b390-c4889fbb9e71` | 2026-08-10 | Select Board - August 10, 2026                 |
-| `df477ae6-63a9-4191-be53-c88d983b0bd5` | 2026-08-03 | 2026-08-03 Select Board Meeting                |
-| `16c73397-06b5-4752-b328-050c96347dd9` | 2026-07-13 | Select Board Meeting - July 13, 2026           |
-| `0f9de9ed-a956-4e17-ab23-b75bf32e71e4` | 2026-06-25 | Planning Board - June 25, 2026                 |
-| `6796cf74-170e-4a51-b268-01e8e064d0dc` | 2026-06-22 | Select Board - June 22, 2026                   |
-| `fdb16791-9833-476f-b179-5b107010bcaa` | 2026-05-28 | 2026.05.28 - Planning Board Meeting            |
-| `3b7a0e53-4cc6-4d1c-b8f7-2250ce2cf432` | 2026-05-11 | Select Board - May 11, 2026                    |
-| `24dd1b5f-0327-4f1f-ad44-cc23ba6be2b9` | 2026-03-25 | Planning Board Public Hearing - March 25, 2026 |
+| Town           | Board            | Board id     |
+| -------------- | ---------------- | ------------ |
+| `lincolnville` | `select-board`   | `f1e36030-…` |
+| `lincolnville` | `planning-board` | `18e32f42-…` |
+| `rockport`     | `select-board`   | `cfa658b5-…` |
+| `rockport`     | `planning-board` | `6d369b40-…` |
 
-Stuck:
+There are no THS towns or boards yet; the seed is the on-switch, after PR4.
 
-- `74f94b16-3ef6-47c2-a2e2-12c7b2579eeb`, Sept 21 2026: `extracting` since `2026-10-31T17:32Z`,
-  orphaned.
-- `a669dadb-816f-44a2-8d6c-54a6e2197ca1`: `review` since `2026-10-31T17:21Z`, no meeting date.
-- `17ca2eb0-174a-4b02-9483-8875f7f6be59`, Apr 13 2026: `failed` with
-  `storage upload failed for meetings/17ca2eb0-174a-4b02-9483-8875f7f6be59/audio.opus: The object exceeded the maximum allowed size`.
-  It has not been retried since #26 and #27 shrank the audio.
-- Many of the other failures sampled are yt-dlp errors such as `HTTP Error 429: Too Many Requests`
-  and `HTTP Error 403: Forbidden`. Only a sample was read.
+**Published (publication `demo`, <https://duly-noted.pages.dev/demo>):**
+
+| Meeting id                             | Date       | Board                       |
+| -------------------------------------- | ---------- | --------------------------- |
+| `24dd1b5f-0327-4f1f-ad44-cc23ba6be2b9` | 2026-03-25 | lincolnville/planning-board |
+| `3b7a0e53-4cc6-4d1c-b8f7-2250ce2cf432` | 2026-05-11 | lincolnville/select-board   |
+| `fdb16791-9833-476f-b179-5b107010bcaa` | 2026-05-28 | rockport/planning-board     |
+| `6796cf74-170e-4a51-b268-01e8e064d0dc` | 2026-06-22 | lincolnville/select-board   |
+| `0f9de9ed-a956-4e17-ab23-b75bf32e71e4` | 2026-06-25 | lincolnville/planning-board |
+| `16c73397-06b5-4752-b328-050c96347dd9` | 2026-07-13 | lincolnville/select-board   |
+| `df477ae6-63a9-4191-be53-c88d983b0bd5` | 2026-08-03 | rockport/select-board       |
+| `8e31c6df-c776-4776-b390-c4889fbb9e71` | 2026-08-10 | lincolnville/select-board   |
+| `31161e9f-137c-4b1e-b523-742e7e1fcdb8` | 2026-09-14 | rockport/select-board       |
+| `c84f2c62-fc1e-46ce-86ef-64c326c1c8f6` | 2026-10-22 | rockport/planning-board     |
+
+**Cron looks dead.** The newest `meetings.created_at` is `2026-10-31T21:14:16Z`. With four YouTube
+boards at 365-day horizons, a live hourly cron should have catalogued November meetings by now. It
+may be failing (for example on env or `YOUTUBE_API_KEY`), or suspended alongside the worker. This
+isn't verified, and only the Render dashboard can settle it. Rechecked 2026-12-10: the newest
+`created_at` is still `2026-10-31T21:14:16Z`, `demo.public_read` is `true`, and `17ca2eb0` is
+still `failed`.
+
+**Stuck since 2026-10-31, pre-existing and not touched this session:**
+
+- `74f94b16-3ef6-47c2-a2e2-12c7b2579eeb` (Sept 21 2026, lincolnville/select-board): `extracting`
+  since `2026-10-31T17:32Z`, orphaned. Note that a PR2 worker claiming through v2 won't pick it up
+  either, because it's past `pending`.
+- `a669dadb-816f-44a2-8d6c-54a6e2197ca1` (lincolnville/select-board): `review` since
+  `2026-10-31T17:21Z`, with `meeting_date` null.
+
+**Failed (30, all lincolnville/select-board, `failed_at` 2026-05-09 → 2026-09-29):**
+
+- 26: `[youtube] <id>: Sign in to confirm you’re not a bot.`
+- 2: `unable to download video data: [SSL: CERTIFICATE_VERIFY_FAILED]`
+- 1: `unable to download video data: HTTP Error 403: Forbidden`
+- 1: `storage upload failed for meetings/17ca2eb0-174a-4b02-9483-8875f7f6be59/audio.opus: The object exceeded the maximum allowed size`
 
 ## Next steps
 
-1. **Check the Supabase dashboard** for the old name in Auth email templates and site name. The user
-   has to do this. It's free.
-2. **Search transcripts** for the old name if the demo will go to anyone who could look deeper.
-   Reader pages already came back clean. Free.
-3. **Full code audit** of PRs #20–#31 with `/code-audit`. The user planned this for their return.
-4. **Refresh `docs/sprint.md`** and fix the Free-vs-Pro discrepancy in `SPEC.md` and `CLAUDE.md`.
-5. **Rotate the ProxyWing `pkg-private2` password**, which was pasted into a past chat. The user has
-   to do this.
-6. **Pipeline leftovers,** all needing the worker and paid credits, so ask first: `17ca2eb0…`,
-   the orphaned `extracting` row, numeric-date title parsing, and a "Naperville" ASR error from the
-   user's notes (it isn't in any `last_error` now, so it needs locating first).
+**THS build, in order, stopping for user review after each PR:**
 
-**Open decisions the user has not made**
+1. **When #32 is merged, verify cloud.** Run this with the service-role key from
+   `apps/worker/.env.local`:
+   `curl "$SUPABASE_URL/rest/v1/meetings?select=source,ths_page_url&limit=1"`
+   It should return rows, not `42703`. A green Migrate workflow alone isn't proof. Free.
+2. **PR2 `feat/ths-worker`.**
+   - New `packages/shared/src/ths/`: `urls.ts`, `stream-page.ts`, `playlist.ts`, `fetch.ts`, with
+     Zod.
+   - Real trimmed fixtures in `packages/shared/src/ths/__fixtures__/`. Re-fetch them; the session
+     scratchpad copies are gone, and the brief forbids hand-written HTML. Add `**/__fixtures__/**`
+     to `.prettierignore`.
+   - `apps/worker/src/pipeline/claim.ts` moves to `claim_pending_meeting_v2`, with a Zod
+     discriminated union.
+   - In `extract.ts`: `extractYouTubeAudio` (renamed, unchanged), `extractHlsAudio`, and
+     `buildTranscodeArgs(in, out, inputArgs)`.
+   - New `ths-source.ts`, which re-scrapes once on 404.
+   - Branch in `run.ts`.
+   - No money is spent; the worker stays suspended.
+3. **PR3 `feat/ths-cron`.**
+   - `apps/worker-cron/src/ths-discover.ts`: one archive fetch per location, first-matching-board,
+     a cap of 20 probes per location per run, insert only on master 200 plus `#EXT-X-ENDLIST`.
+   - Export `dateFromText` from `meeting-date.ts`.
+   - Resolve the dead-cron question first; otherwise PR3 can't be observed working.
+4. **PR4 `feat/ths-reader`.**
+   - `hls-player.tsx` with a dynamic `import('hls.js')` (a new dependency; justify it in the PR).
+   - `hls-error.ts` and the dead-stream panel.
+   - A `video` prop on `MeetingPlayer`.
+   - Remove PR1's `notFound()` guard.
+   - Browser-check one stream for the keyframe-prefix stall.
+   - Put the final board-seed SQL in the PR description.
+5. **The user runs the seed** in the SQL Editor, only after PR2–PR4 are live: Select Boards only,
+   `ingest_since_days = 30`, `auto_promote = true`. That's roughly 6–8 meetings, about $12, but
+   only once the worker is resumed.
+6. **PR5, contract migration:** drop `claim_pending_meeting()`. Only after the user confirms on
+   Render that the worker's latest successful build includes PR2.
 
-- **Make the repo private?** The old name is still in past commits and PR text, publicly. Going
-  private hides that and is reversible; check Cloudflare and Render deploys afterwards. Recommended
-  before sharing the link widely. Left public on 2026-11-05 by the user's choice.
-- **What the outside contact gets.** App link only, or code? A collaborator on the private repo can
-  read the full history, so sharing code would need a fresh-history copy.
-- **What to tell the previous client.** Their old links now 404. Their membership is unchanged, and
-  they see the renamed publication.
-- **Whether to serve boards outside the current region.** This is separate work:
-  - LLM prompts hard-code "municipal selectboard" (`packages/shared/src/segmentation/prompts.ts`,
-    `packages/shared/src/summarization/prompts.ts`).
-  - The ADR 0015 taxonomy is built around selectboards.
-  - `MEETING_TIME_ZONE` in `apps/worker-cron/src/meeting-date.ts` is fixed to `America/New_York`.
-  - A second publication needs `CLAUDE.md` §7 changed first.
-- **Process more meetings?** Earlier estimates are ~$1.10–1.55 per meeting when ASR must be paid.
-  Re-check these before quoting them. Anthropic credits are prepaid and separate from the user's
-  Max plan.
+**Carried over from 2026-11-05, still open:**
+
+- Check Supabase Auth email templates and site name for the old client name (the user does this).
+- Search transcripts for the old name before wider sharing.
+- **Full-app code audit** with `/code-audit`, scoped to the whole codebase rather than a PR range
+  (user decision, 2026-12-10). It runs last, after THS, B9 and B7. See `docs/sprint.md` item 6 for
+  how to scope the skill.
+- Fix Free vs Pro in `SPEC.md` and `CLAUDE.md`. (`docs/sprint.md` was refreshed 2026-12-10.)
+- Rotate the ProxyWing `pkg-private2` password (the user does this).
+- Pipeline leftovers. All need the worker and paid credits, so ask first:
+  - `17ca2eb0…`
+  - the orphaned `extracting` row
+  - the `review` row
+  - numeric-date title parsing
+  - the "Naperville" ASR error, which needs locating first
+
+## Open decisions the user has not made
+
+- **Older worker RPCs may be anon-executable** (flagged in #32). Every SECURITY DEFINER worker RPC
+  before this PR revokes only `from public`. To check, run the query in the #32 description in the
+  SQL Editor. Fixing it needs a new migration revoking `from anon, authenticated`, and only with the
+  user's go-ahead.
+- **Is worker-cron meant to be running?** If yes, it's broken. If it was suspended deliberately, THS
+  discovery stays off until it's resumed.
+- **When to resume the worker.** THS meetings and any manually-promoted YouTube meetings only
+  progress then, and that's when ASR and LLM money is spent (about $1.70 per two-hour meeting).
+- **Make the repo private?** The old client name is in past commits and PR text. Left public by the
+  user's choice on 2026-11-05.
+- **What the outside contact gets** (app link vs code); **what to tell the previous client**;
+  **whether to serve boards outside the current region.** All unchanged from 2026-11-05. See git
+  history of this file (`c8b2a12`) for the detail.
 
 ## Gotchas
 
-- **Do not reintroduce the old client's name** in code, docs, migrations, commits or PR text. The
-  repo is public. Check with `git grep -I -i` for the name before opening a PR. Local-place names
-  inside meeting content are genuine and were left alone deliberately.
-- **Don't undo the CLI pin casually.** Renaming `[inbucket]` to `[local_smtp]` fixes CLI 3.x but
-  makes the local 2.98.2 fail with `'config.config' has invalid keys: local_smtp`. Move CI and local
-  to 3.x together, in their own change.
-- **A 404 on a reader route is RLS, not auth.** A 307 to `/login` on a reader route is a different
-  bug: the `ADMIN_PATH` regex in `apps/web/src/middleware.ts` has stopped being anchored to the
-  second path segment.
-- **Middleware must live at `apps/web/src/middleware.ts`.** A wrong location fails silently.
-  `apps/web/CLAUDE.md` §3.
-- **Render takes ~18–20 minutes from merge to live code**, with no CLI visibility. A short wait once
-  produced a false failure.
-- **`pnpm -r test` can pass locally while CI fails.** The worker resolves `@duly-noted/shared` to its
-  built `dist`, so run `pnpm -r build` first.
-- **Never run `supabase db push --linked`** (`CLAUDE.md` §6). Migrations reach cloud only through the
-  Migrate workflow.
-- **The Docker daemon is usually off here.** Ask the user to start it if a local build or
-  `supabase db reset` matters.
-- **`git grep` `\b` is unreliable on this machine.** It silently missed matches this session. Use
-  `-w` instead.
-- **`packages/db/src/types.ts` is hand-maintained.**
-- **`service_role` cannot read `memberships`**, by design. Use
-  `check_invite_conflicts(p_email, p_publication_id)`.
-- **Failed meetings are never retried automatically** (`CLAUDE.md` §7). Reset manually to the stage
-  that failed, never to `pending`, which re-runs extraction and re-pays ASR.
-- **Commits here carry no `Co-Authored-By: Claude` trailer**, at the user's request.
+- **Render one-off jobs don't use a shell.** `startCommand` is split on spaces and exec'd: pipes,
+  `;`, `&&` and `sh -c "…"` all break (exit 2 or 127). Use one plain command per job. The API key
+  needs the `services.read_write` scope. Jobs do run against a suspended service without resuming
+  it.
+- **No Docker on PATH here** as of 2026-12-02, so no `supabase start` or `db reset`. Test SQL in
+  scratch PGlite: `npm i @electric-sql/pglite@0.2.17` in the scratchpad, recreate the relevant
+  table subset plus `anon`/`authenticated`/`service_role`, and apply the migration file verbatim.
+  Keep it out of the repo.
+- **After editing `packages/db/src/types.ts`, run `pnpm -F @duly-noted/db build`** before typecheck.
+  The apps read the built `dist`. The same goes for `packages/shared` (`pnpm -r build`).
+- **Postgres vs JS regex.** `title_pattern` is matched by both Postgres `~*` and JS `RegExp(…, 'i')`.
+  Avoid `\b` (Postgres uses `\y`); `(?!…)` lookahead works in both.
+- **No proxy for THS** (`CLAUDE.md` §6). If THS starts blocking Render, stop and raise it as a cost
+  decision.
+- **Render takes ~18–20 minutes from merge to live code**, with no CLI visibility.
+- **Never run `supabase db push --linked`.** Migrations reach cloud only through the Migrate
+  workflow.
+- **Don't undo the Supabase CLI 2.122.1 pin in CI** casually (the `[inbucket]` vs `[local_smtp]`
+  config split).
+- **Do not reintroduce the old client's name** anywhere. The repo is public.
+- **Failed meetings are never retried automatically.** Reset manually to the failed stage, never to
+  `pending` (that re-pays ASR).
+- **Commits carry no `Co-Authored-By: Claude` trailer**, at the user's request.
+- **`git push origin` pushes to both GitHub and GitLab** (two push URLs). PRs are opened on GitHub.

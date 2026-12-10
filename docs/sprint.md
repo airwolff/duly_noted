@@ -7,10 +7,16 @@ disagrees with either, they win.
 **Goal:** carry the build to v1-done — demo link shareable, remaining finish-work closed, then one
 full audit as the last gate before calling it finished.
 
-**Not the goal:** new features. Slice 7 was the last one. Everything below is finish-work.
+**Not the goal:** new features. Slice 7 was the last one. Everything below is finish-work, plus
+one approved exception: Town Hall Streams ingestion (item 3a, approved 2026-12-01, ADR 0026).
 
 **Ordering decision (2026-08-12, user):** the audit moves to **last**. It is the gate on "done,"
 not a checkpoint along the way. Nothing below waits on it.
+
+**Status refresh (2026-12-10):** items 1–2 are done. Item 3a (THS) is in progress, with PR1 of 5
+open. Items 3, 4 and 5 are not started. Item 6 is now scoped to the **full app**, not a commit
+range (user decision, 2026-12-10). Vimeo has had a feasibility spike only. It is not in this
+sprint and stays out of scope in root `CLAUDE.md` §7.
 
 ---
 
@@ -29,7 +35,11 @@ round-trip.
 Confirm the middleware actually loaded before trusting any of that — see the build check in
 `apps/web/CLAUDE.md` §3.
 
-## 2. Flip `public_read` and exercise the anon path
+## 2. ~~Flip `public_read` and exercise the anon path~~ — done
+
+`publications.public_read` is `true` for `demo` (queried 2026-12-10), and
+`/demo/lincolnville/select-board` returns 200 signed out. The demo link has been shared as the
+public demo since 2026-11-05. The original plan is kept below for the record.
 
 ```sql
 UPDATE publications SET public_read = true WHERE slug = 'demo';
@@ -50,15 +60,41 @@ Meeting `17ca2eb0-174a-4b02-9483-8875f7f6be59` (`aUOt_cjYKpk`, Select Board - Ap
 only `failed` row that isn't a pre-proxy yt-dlp bot-detection error:
 
 ```
-storage upload failed for meetings/17ca2eb0-174a-4b02-9483-8875f7f6be59/audio.opus: The ob…
+storage upload failed for meetings/17ca2eb0-174a-4b02-9483-8875f7f6be59/audio.opus: The object exceeded the maximum allowed size
 ```
 
-The message is truncated in `last_error` and the failure mode was never diagnosed. It is the one
-failure that could recur on a meeting that matters, so it is worth knowing about before launch.
-Reset it to the stage that failed and watch — it has not paid ASR, so a retry costs ~$1.70 if it
-runs the whole way, less if it fails again at upload.
+**Update 2026-12-10:** the full message is now known: the file exceeded the Supabase Free plan's
+50 MB upload cap. #27 (re-encode to mono 24 kbps opus before upload) very likely fixes it, but the
+row has not been retried. It is still `failed`. Reset it to the stage that failed and watch. It
+has not paid ASR, so a retry costs ~$1.70 if it runs the whole way, less if it fails again at
+upload.
 
-**Size:** one command plus a poll. **Blocked on:** nothing.
+**Size:** one command plus a poll. **Blocked on:** resuming the worker (paid credits, so it's the
+user's call).
+
+## 3a. Town Hall Streams ingestion (Thomaston, Union, Searsport) — in progress
+
+Approved 2026-12-01 (ADR 0026). Brief: `docs/spikes/ths-build-prompt.md`. Live state and resume
+steps: `docs/handoff.md`. Five PRs, each stopping for the user's review:
+
+1. PR1 schema + docs: [#32](https://github.com/airwolff/duly_noted/pull/32), open, CI green.
+2. PR2 worker extraction (shared THS parsers, claim v2, ffmpeg HLS). About one session.
+3. PR3 cron discovery. About one session. **Blocked on** worker-cron: no meeting has been created
+   since 2026-10-31T21:14Z (checked again 2026-12-10). The user needs to check Render.
+4. PR4 reader hls.js player. About one session, including a browser check.
+5. The user runs the board seed, then PR5 contract migration (small). PR5 waits until Render's
+   worker build includes PR2.
+
+**Size:** three to four sessions of build, plus review gaps and ~20 min Render deploys per merge.
+Seeing it work end to end needs the worker resumed (about $12 for the first 30 days of meetings).
+
+Sequenced **before** items 4–6 so B7's test sweep and the item 6 audit both cover the THS path.
+Stopping partway would leave either a half-applied expand migration (if #32 merges alone) or a
+`notFound()` guard on THS meetings in the reader.
+
+**Not in scope: Vimeo** (Rockland, Belfast). Only the feasibility spike exists
+(`docs/spikes/vimeo-ths-feasibility-2026-12-01.md`). It needs a Vimeo API token, a datacenter
+egress test, and a SPEC/ADR change lifting root `CLAUDE.md` §7 before any build.
 
 ## 4. B9 — unify the Edge Function embedding surface
 
@@ -83,11 +119,19 @@ before v1 is defensible.
 
 **Size:** a full slice. **Blocked on:** item 4.
 
-## 6. `/code-audit` with Fable 5 — the gate on "done"
+## 6. Full-app `/code-audit` — the gate on "done"
 
-Runs **last**, against the finished system, and covers everything since the last audit
-(`2026-05-12-slice-7-invitations`) — PRs #5 through the end of item 5. That arc has never been
-audited.
+Runs **last**, against the finished system. **Scope: the full app** (user decision, 2026-12-10):
+every file in `apps/`, `packages/`, `supabase/` and the CI workflows, not a commit range. That's
+about 143 source files. Earlier audits covered one slice each, and the last one
+(`2026-05-12-slice-7-invitations`) is older than PR #5. Nothing has ever audited the system as a
+whole, and PRs #5 through the end of THS have never been audited at all.
+
+`/code-audit` is built for a commit range. For this run, give it a whole-snapshot scope (root
+commit to `HEAD`, or all tracked files), and split each of its six passes by area: web, worker,
+worker-cron, db + migrations, Edge Functions, shared. That keeps each subagent's slice of the
+repo manageable. Expect more subagents than the skill's 8–20 slice-sized estimate. Expect re-flags
+of issues earlier audits already fixed; `_known-non-issues.md` suppresses only the accepted ones.
 
 The case for it, from this arc alone: ADR 0019 was accepted 2026-05-09 and went unimplemented for
 three months; `apps/web/CLAUDE.md` contradicted ADR 0024; and `apps/web/middleware.ts` sat in a
@@ -100,7 +144,8 @@ Then the normal route: triage → `docs/audits/<stem>-fix-brief.md` → `/apply-
 `/promote-to-non-issue` for anything accepted as wont-fix. Budget a session for the audit and one
 to two for the fixes.
 
-**Size:** two to three sessions. **Blocked on:** everything above being done.
+**Size:** three to four sessions (one or two for the audit at full-app scale, one or two for
+fixes). **Blocked on:** everything above being done.
 
 ---
 
