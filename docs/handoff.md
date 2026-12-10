@@ -1,4 +1,4 @@
-# Handoff — `feat/ths-reader` — 2026-12-10
+# Handoff — `chore/ths-contract` — 2026-12-10
 
 Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
 `docs/spikes/ths-build-prompt.md` (the task brief), ADR
@@ -11,28 +11,30 @@ ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-a
 
 ## ▶ Resume here
 
-**Building Town Hall Streams (THS) ingestion for Thomaston, Union and Searsport.**
+**Town Hall Streams (THS) ingestion for Thomaston, Union and Searsport is built, merged and
+seeded. Only the contract PR is open, and THS stays dormant until the user resumes the cron.**
 
-- **PR1 is merged:** [#32](https://github.com/airwolff/duly_noted/pull/32), squash `a39d92a`,
-  2026-12-10. Migrate ran green, and cloud was checked by read-only query: `meetings.source` and
-  `ths_page_url` exist, every existing row is `youtube`, and `boards.ths_location_id` exists.
-- **PR2 is merged:** [#33](https://github.com/airwolff/duly_noted/pull/33), squash `c5d61cb`,
-  2026-12-10. The worker claims through `claim_pending_meeting_v2` and extracts THS audio with
-  ffmpeg.
-- **PR3 is merged:** [#34](https://github.com/airwolff/duly_noted/pull/34), squash `58b453f`,
-  2026-12-10. A live dry run with the database stubbed found 5 seedable meetings at 30 days
-  (about $7).
-- **PR4 (reader HLS player) is open on `feat/ths-reader`, waiting for the user's review.** It
-  has the `HlsPlayer` with the dead-stream fallback, `MeetingPlayer` choosing a player by
-  source, and the meeting page selecting the THS columns. PR1's temporary `notFound()` guard is
-  gone. The dependency is hls.js `^1.7.4`, with the lockfile on 1.7.4 rather than the two-day-old
-  1.7.5. The final board-seed SQL is in the PR description.
-- **The worker was resumed by the user on 2026-12-10.** Not yet confirmed: that its Render build
-  includes `c5d61cb` (PR2), and that idle polls show no `claim_pending_meeting_v2` errors.
+- **Merged 2026-12-10:**
+  - #32 (`a39d92a`), schema
+  - #33 (`c5d61cb`), worker
+  - #34 (`58b453f`), cron
+  - #35 (`27d04a3`), reader
+- **Seed run by the user, 2026-12-10** (confirmed by read-only query): `select-board` boards for
+  Thomaston 141, Union 140 and Searsport 175, all with `ingest_since_days = 30`,
+  `auto_promote = true` and `min_duration_seconds = 600`.
+- **Worker:** running. The live Render build is `27d04a3` (Deploy live 2026-12-10 2:29 PM). Its
+  logs show `no work` ticks with no errors, so `claim_pending_meeting_v2` works against cloud.
+- **PR5 (contract) is open on `chore/ths-contract`.** It's the migration
+  `20261210200000_ths_source_contract.sql` (`drop function if exists
+public.claim_pending_meeting()`), the type removal, and doc updates.
 
-**Single next action:** ask the user about PR4. Once it's merged and live on Cloudflare, the user
-runs the seed. Then **PR5**, the contract migration dropping `claim_pending_meeting()`, but only
-after the user confirms the Render worker build includes `c5d61cb`.
+**Single next action:** ask the user about PR5. After it merges, check that Migrate is green and
+that the worker logs stay clean. Then THS is done, and the sprint moves to **B9**.
+
+**To turn THS on:** the user resumes the cron on Render. The first run should insert 5 meetings
+(Thomaston 78151, Union 77988 and 77324, Searsport 77070 and 77069) and auto-promote them. The
+worker then processes them for about $7. After that, check one on duly-noted.pages.dev: it
+plays, agenda buttons seek, and "Watch the full meeting" goes to THS.
 
 **Cron is suspended on purpose** (the user, 2026-12-10). It is not broken. PR3 is verified by
 tests and a live dry run with a stubbed database; real inserts start only when the user resumes
@@ -213,7 +215,8 @@ still `failed`.
 5. **The user runs the seed** in the SQL Editor, only after PR2–PR4 are live: Select Boards only,
    `ingest_since_days = 30`, `auto_promote = true`. That's roughly 6–8 meetings, about $12, but
    only once the worker is resumed.
-6. **PR5, contract migration:** drop `claim_pending_meeting()`. Only after the user confirms on
+6. **PR5, contract migration:** open 2026-12-10 on `chore/ths-contract`. The worker build was confirmed at
+   `27d04a3` before it was written. Original note: only after the user confirms on
    Render that the worker's latest successful build includes PR2.
 
 **Carried over from 2026-11-05, still open:**

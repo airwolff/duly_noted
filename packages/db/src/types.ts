@@ -315,16 +315,6 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
-      claim_pending_meeting: {
-        Args: Record<string, never>;
-        Returns: {
-          id: string;
-          board_id: string;
-          youtube_id: string;
-          title: string | null;
-          duration_seconds: number | null;
-        }[];
-      };
       claim_pending_meeting_v2: {
         Args: Record<string, never>;
         Returns: {
