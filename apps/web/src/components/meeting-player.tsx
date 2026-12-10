@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { YouTubeEmbed } from '@/components/youtube-embed.js';
+import { HlsPlayer } from '@/components/hls-player.js';
 import { formatTimestamp } from '@/lib/format-duration.js';
 
 export interface PlayableSegment {
@@ -20,10 +21,15 @@ export interface PlayableSegment {
   excerpt: string;
 }
 
+/** The meeting's recording, by `meetings.source`. */
+export type MeetingVideo =
+  | { kind: 'youtube'; youtubeId: string }
+  | { kind: 'hls'; src: string; pageUrl: string };
+
 interface Cue {
   segment: PlayableSegment | null;
   autoplay: boolean;
-  /** Bumped on every cue so replaying the same item remounts the iframe. */
+  /** Bumped on every cue: remounts the YouTube iframe, re-seeks the HLS video. */
   n: number;
 }
 
@@ -34,15 +40,19 @@ interface PlayerContextValue {
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 
-// Jumping remounts the iframe with a new `?start=` rather than seeking through
-// the IFrame Player API, so the embed pattern in apps/web/CLAUDE.md §5 holds:
-// the API is still only used for the B3 onError fallback.
+const PLAYER_BOX = 'mx-auto aspect-video w-full max-w-[calc(35vh*16/9)]';
+
+// YouTube: jumping remounts the iframe with a new `?start=` rather than
+// seeking through the IFrame Player API, so the embed pattern in
+// apps/web/CLAUDE.md §5 holds: the API is still only used for the B3 onError
+// fallback. Town Hall Streams: one persistent <video> that seeks by
+// currentTime on each cue (same section, HLS rules).
 export function MeetingPlayer({
-  youtubeId,
+  video,
   segments,
   children,
 }: {
-  youtubeId: string;
+  video: MeetingVideo;
   segments: PlayableSegment[];
   children: ReactNode;
 }) {
@@ -71,14 +81,26 @@ export function MeetingPlayer({
       {/* Negative margins bleed the band to the column edges so content
           scrolling underneath never shows beside the video. */}
       <div className="sticky top-0 z-20 -mx-4 mt-4 border-b border-stone-200 bg-stone-50 px-4 py-3 sm:-mx-8 sm:px-8">
-        <YouTubeEmbed
-          key={cue.n}
-          youtubeId={youtubeId}
-          startSeconds={start}
-          transcriptExcerpt={cue.segment?.excerpt ?? ''}
-          autoplay={cue.autoplay}
-          className="mx-auto aspect-video w-full max-w-[calc(35vh*16/9)]"
-        />
+        {video.kind === 'youtube' ? (
+          <YouTubeEmbed
+            key={cue.n}
+            youtubeId={video.youtubeId}
+            startSeconds={start}
+            transcriptExcerpt={cue.segment?.excerpt ?? ''}
+            autoplay={cue.autoplay}
+            className={PLAYER_BOX}
+          />
+        ) : (
+          <HlsPlayer
+            src={video.src}
+            pageUrl={video.pageUrl}
+            startSeconds={start}
+            cueId={cue.n}
+            autoplay={cue.autoplay}
+            transcriptExcerpt={cue.segment?.excerpt ?? ''}
+            className={PLAYER_BOX}
+          />
+        )}
         {/* The width cap holds the pinned video to ~35% of the screen height
             (wide screens) so the agenda keeps most of the page; on phones the
             column is the narrower limit. One caption line, truncated, so the band's height stays predictable for the

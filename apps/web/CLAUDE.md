@@ -153,11 +153,14 @@ behind the same `MeetingPlayer` context, so agenda `PlayButton`s and search
   required).
 - **Native HLS first.** Use native HLS when
   `video.canPlayType('application/vnd.apple.mpegurl')` is non-empty
-  (Safari).
+  (Safari, and desktop Chrome as of 2026-12).
 - **hls.js only where needed.** Otherwise load hls.js with a dynamic
-  `import('hls.js')` inside the component, so the library is fetched only on
-  THS meeting pages. Never import it statically, and never from a shared
-  module that YouTube pages load.
+  `import('hls.js/light')` inside the component, so the library is fetched
+  only on THS meeting pages. Never import it statically, and never from a
+  shared module that YouTube pages load. The light build (~117 KB gzipped
+  against ~183 KB) leaves out subtitles, EME and alternate audio, which THS
+  streams don't need. It ships no type declarations, so
+  `src/types/hls-light.d.ts` re-exports the full build's types.
 - **Seek by `currentTime`, not by remounting.** A `PlayButton` cue sets
   `video.currentTime` to the segment start, waiting for `loadedmetadata`
   if the media isn't ready, and calls `play()` only for click-initiated

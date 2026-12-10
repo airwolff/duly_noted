@@ -87,9 +87,9 @@ THS facts that shape the design (checked against the live site 2026-12-01/02):
   with the existing transcode arguments. If the stored URL 404s, it
   re-scrapes the stream page once before failing through the normal fail
   path. There's no proxy, no yt-dlp and no automatic retry of `failed`.
-- **Reader:** THS meetings play in one persistent `<video>` element. Safari
-  uses native HLS; other browsers dynamically import hls.js on THS meeting
-  pages only. Agenda play buttons and `#segment-` links seek by setting
+- **Reader:** THS meetings play in one persistent `<video>` element.
+  Browsers with native HLS use it (Safari, and desktop Chrome as of
+  2026-12); others dynamically import hls.js on THS meeting pages only. Agenda play buttons and `#segment-` links seek by setting
   `currentTime`. "Watch the full meeting" links to the THS stream page.
 - **Schema** (`20261202120000_ths_source_expand.sql`):
   - `boards.ths_location_id`, with a CHECK that a board has at most one
@@ -138,8 +138,10 @@ THS facts that shape the design (checked against the live site 2026-12-01/02):
 - **A playback quirk.** THS's own player strips leading HLS chunks without
   a keyframe before playing (`thsPlayableHlsUrl` in
   `/assets/js/hls-start-keyframe.js`). It doesn't matter for audio
-  extraction. hls.js behaviour on those streams is checked when the reader
-  ships; a start-position nudge is the fallback.
+  extraction. **Checked 2026-12-10 when the reader shipped (PR4):** in
+  Chrome, both hls.js 1.7.4 and native HLS played the Union 2026-11-17
+  stream from 0 without stalling, and seeking to 754 s resumed playback at
+  once. No start-position nudge is needed.
 - **Captions, noted for later.** THS streams carry CEA-608 closed captions
   in-band. They could become a transcript source later. Unused for now.
 - **Revisit** if THS adds an API or feed, changes its URL scheme, starts

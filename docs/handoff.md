@@ -1,4 +1,4 @@
-# Handoff — `feat/ths-cron` — 2026-12-10
+# Handoff — `feat/ths-reader` — 2026-12-10
 
 Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
 `docs/spikes/ths-build-prompt.md` (the task brief), ADR
@@ -19,25 +19,41 @@ ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-a
 - **PR2 is merged:** [#33](https://github.com/airwolff/duly_noted/pull/33), squash `c5d61cb`,
   2026-12-10. The worker claims through `claim_pending_meeting_v2` and extracts THS audio with
   ffmpeg.
-- **PR3 (cron discovery) is open on `feat/ths-cron`, waiting for the user's review.** It adds a
-  THS archive parser, per-location discovery capped at 20 probes per run, and wiring in
-  `worker-cron/src/index.ts`. A live dry run on 2026-12-10, with the database stubbed and the
-  seed's patterns at 30 days, found 5 meetings: Thomaston 78151, Union 77988 and 77324,
-  Searsport 77070 and 77069. That's about $7 once processed, not the plan's ~$12.
+- **PR3 is merged:** [#34](https://github.com/airwolff/duly_noted/pull/34), squash `58b453f`,
+  2026-12-10. A live dry run with the database stubbed found 5 seedable meetings at 30 days
+  (about $7).
+- **PR4 (reader HLS player) is open on `feat/ths-reader`, waiting for the user's review.** It
+  has the `HlsPlayer` with the dead-stream fallback, `MeetingPlayer` choosing a player by
+  source, and the meeting page selecting the THS columns. PR1's temporary `notFound()` guard is
+  gone. The dependency is hls.js `^1.7.4`, with the lockfile on 1.7.4 rather than the two-day-old
+  1.7.5. The final board-seed SQL is in the PR description.
+- **The worker was resumed by the user on 2026-12-10.** Not yet confirmed: that its Render build
+  includes `c5d61cb` (PR2), and that idle polls show no `claim_pending_meeting_v2` errors.
 
-**Single next action:** ask the user about PR3. Once it's merged, build **PR4, the reader HLS
-player**, on `feat/ths-reader` from `main`.
-
-**Worker resume (the user's call):** recommended now. No row is in a state the worker processes,
-so it would only poll idle. That proves PR2 boots on Render, and PR5 needs it anyway.
+**Single next action:** ask the user about PR4. Once it's merged and live on Cloudflare, the user
+runs the seed. Then **PR5**, the contract migration dropping `claim_pending_meeting()`, but only
+after the user confirms the Render worker build includes `c5d61cb`.
 
 **Cron is suspended on purpose** (the user, 2026-12-10). It is not broken. PR3 is verified by
 tests and a live dry run with a stubbed database; real inserts start only when the user resumes
 the cron.
 
-**Pipeline:** the Render worker is suspended (the user's statement, not seen). Nothing is being
-processed, which is deliberate. The worker picks up PR2's code only when it is resumed, so PR5
-(drop the old claim RPC) waits on the user confirming the Render build.
+**Pipeline:** the worker is running again (resumed by the user on 2026-12-10). No row is
+`pending`, so it only polls idle. The cron is still suspended, so **running the seed alone
+inserts nothing**. THS meetings are discovered, and money starts being spent (about $7 for the
+first five), only once the user resumes the cron.
+
+**Browser check (PR4, 2026-12-10):** a scratch page ran the hls.js light build in Chrome
+against the real Union 2026-11-17 stream.
+
+- **Playback:** it played from 0 without the keyframe stall.
+- **Seeking:** after a seek to 754 s, it played on to 758.96 s within 5 s.
+- **Native HLS:** Chrome's own HLS did the same. That Chrome reports `canPlayType` non-empty,
+  so the real page uses the native path there.
+- **Dead stream:** a 404 playlist gave `manifestLoadError` (fatal) on hls.js and MediaError 4 at
+  readyState 0 natively. Both trigger the fallback.
+- **Not checked:** Safari, and the real meeting page with a THS row, since none exists before
+  the seed.
 
 ## What happened 2026-12-10
 
@@ -181,13 +197,13 @@ still `failed`.
    - New `ths-source.ts`, which re-scrapes once on 404.
    - Branch in `run.ts`.
    - No money is spent; the worker stays suspended.
-3. **PR3 `feat/ths-cron`.** Built 2026-12-10, open for review. The archive parser went in
+3. **PR3 `feat/ths-cron`.** Merged 2026-12-10 (#34). The archive parser went in
    `apps/worker-cron/src/ths-archive.ts`, not shared, since only the cron uses it.
    - `apps/worker-cron/src/ths-discover.ts`: one archive fetch per location, first-matching-board,
      a cap of 20 probes per location per run, insert only on master 200 plus `#EXT-X-ENDLIST`.
    - Export `dateFromText` from `meeting-date.ts`.
    - Resolve the dead-cron question first; otherwise PR3 can't be observed working.
-4. **PR4 `feat/ths-reader`.**
+4. **PR4 `feat/ths-reader`.** Built 2026-12-10, open for review. Chrome check passed (below).
    - `hls-player.tsx` with a dynamic `import('hls.js')` (a new dependency; justify it in the PR).
    - `hls-error.ts` and the dead-stream panel.
    - A `video` prop on `MeetingPlayer`.

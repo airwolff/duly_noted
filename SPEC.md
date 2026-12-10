@@ -943,7 +943,7 @@ The hybrid layout matches the locked product decision: summary at top, chaptered
 
 **Town Hall Streams player (ADR 0026).** THS has no embeddable player with a start parameter, so THS meetings play the stored master playlist in one persistent `<video>` element. CORS on THS playlists and segments is `*`.
 
-- **Loading:** Safari plays HLS natively. Other browsers load hls.js through a dynamic import, so the library is fetched only on THS meeting pages.
+- **Loading:** browsers with native HLS play it directly (Safari, and desktop Chrome as of 2026-12). Others load the hls.js light build through a dynamic import, so the library is fetched only on THS meeting pages.
 - **Seeking:** agenda play buttons and `#segment-` links set `currentTime` to the segment start. They don't remount, because HLS has no `?start=` equivalent and a remount would re-fetch the manifest and rebuffer.
 - **Dead stream:** when the manifest fails to load (retention expiry, takedown), the player is replaced by a fallback panel mirroring B3. It reads "Source video no longer available on Town Hall Streams" and shows the cued timestamp, the cued excerpt and a link to the THS page. The agenda keeps printing each item's timestamp; the transcript, summary and excerpts stay readable. Searsport's archive keeps about 14.5 months, so this state is expected for older Searsport meetings.
 
