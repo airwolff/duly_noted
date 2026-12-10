@@ -18,8 +18,13 @@ services:
     region: oregon
     branch: main
     schedule: '0 * * * *'
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm -F worker-cron build
-    startCommand: pnpm -F worker-cron start
+    # `corepack enable` writes a pnpm shim into /usr/bin, which is read-only on
+    # Render's Node 24.24 image (EROFS), and failed every cron build from
+    # August to December 2026. Running pnpm through `corepack pnpm` needs no
+    # shim; the start command runs the built entrypoint with node, so nothing
+    # needs pnpm on PATH at run time.
+    buildCommand: COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm install --frozen-lockfile && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm -F worker-cron build
+    startCommand: node apps/worker-cron/dist/index.js
     envVars:
       - key: NODE_VERSION
         value: '24'
