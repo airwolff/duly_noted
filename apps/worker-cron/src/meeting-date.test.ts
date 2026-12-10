@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { meetingDate } from './meeting-date.js';
+import { dateFromText, meetingDate, meetingZoneDate } from './meeting-date.js';
 
 describe('meetingDate', () => {
   it('reads the date from a title like "Select Board - August 10, 2026"', () => {
@@ -32,5 +32,30 @@ describe('meetingDate', () => {
 
   it('returns null when neither source yields a date', () => {
     expect(meetingDate('Select Board', 'not a timestamp')).toBeNull();
+  });
+});
+
+describe('dateFromText (THS archive rows)', () => {
+  it.each([
+    ['December 09, 2026 - 06:00 pm to 09:00 pm (EST)', '2026-12-09'],
+    ['December 14, 2026 - 06:00 pm to 09:00 pm  (EST)', '2026-12-14'],
+    ['August 12, 2026 - 09:01 am to 09:02 am (EST)', '2026-08-12'],
+  ])('reads %s', (text, expected) => {
+    expect(dateFromText(text)).toBe(expected);
+  });
+
+  it('ignores the static "(EST)" label on a summer date', () => {
+    expect(dateFromText('June 25, 2025 - 06:00 pm to 09:00 pm (EST)')).toBe('2025-06-25');
+  });
+
+  it('returns null when there is no date', () => {
+    expect(dateFromText('06:00 pm to 09:00 pm (EST)')).toBeNull();
+  });
+});
+
+describe('meetingZoneDate', () => {
+  it('uses the Eastern calendar date, not UTC', () => {
+    // 03:00 UTC on Dec 10 is still Dec 9 in Maine.
+    expect(meetingZoneDate(new Date('2026-12-10T03:00:00Z'))).toBe('2026-12-09');
   });
 });

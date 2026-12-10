@@ -29,8 +29,12 @@ function isoDate(year: number, month: number, day: number): string | null {
   return d.toISOString().slice(0, 10);
 }
 
-function dateFromTitle(title: string): string | null {
-  const match = TITLE_DATE_RE.exec(title);
+/**
+ * The first "Month DD, YYYY" date in a piece of text: a YouTube title, or a
+ * THS archive row's "December 09, 2026 - 06:00 pm to 09:00 pm (EST)" line.
+ */
+export function dateFromText(text: string): string | null {
+  const match = TITLE_DATE_RE.exec(text);
   if (!match) return null;
   const [, monthWord, day, year] = match;
   const month = MONTHS.indexOf(monthWord!.slice(0, 3).toLowerCase() as (typeof MONTHS)[number]);
@@ -38,9 +42,8 @@ function dateFromTitle(title: string): string | null {
   return isoDate(Number(year), month + 1, Number(day));
 }
 
-function dateFromTimestamp(publishedAt: string): string | null {
-  const instant = new Date(publishedAt);
-  if (Number.isNaN(instant.getTime())) return null;
+/** The calendar date (YYYY-MM-DD) of an instant in the meeting time zone. */
+export function meetingZoneDate(instant: Date): string {
   // en-CA formats as YYYY-MM-DD.
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: MEETING_TIME_ZONE,
@@ -50,11 +53,17 @@ function dateFromTimestamp(publishedAt: string): string | null {
   }).format(instant);
 }
 
+function dateFromTimestamp(publishedAt: string): string | null {
+  const instant = new Date(publishedAt);
+  if (Number.isNaN(instant.getTime())) return null;
+  return meetingZoneDate(instant);
+}
+
 /**
  * Best-effort calendar date of a meeting. Municipal channels put the meeting
  * date in the video title, which survives late uploads; the upload time is
  * the fallback for titles without one.
  */
 export function meetingDate(title: string, publishedAt: string): string | null {
-  return dateFromTitle(title) ?? dateFromTimestamp(publishedAt);
+  return dateFromText(title) ?? dateFromTimestamp(publishedAt);
 }

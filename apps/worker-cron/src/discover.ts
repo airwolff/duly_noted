@@ -230,7 +230,8 @@ async function refreshDurations(
   return refreshed;
 }
 
-async function runAutoPromote(
+/** Run the board's auto-promote RPC and return how many rows it promoted. */
+export async function runAutoPromote(
   supabase: SupabaseClient<Database>,
   boardId: string,
 ): Promise<number> {

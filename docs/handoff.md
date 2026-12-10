@@ -1,4 +1,4 @@
-# Handoff — `feat/ths-worker` — 2026-12-10
+# Handoff — `feat/ths-cron` — 2026-12-10
 
 Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
 `docs/spikes/ths-build-prompt.md` (the task brief), ADR
@@ -16,15 +16,24 @@ ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-a
 - **PR1 is merged:** [#32](https://github.com/airwolff/duly_noted/pull/32), squash `a39d92a`,
   2026-12-10. Migrate ran green, and cloud was checked by read-only query: `meetings.source` and
   `ths_page_url` exist, every existing row is `youtube`, and `boards.ths_location_id` exists.
-- **PR2 (worker extraction) is open on `feat/ths-worker`, waiting for the user's review.** It has
-  the shared THS parsers with real fixtures re-fetched 2026-12-10, the worker claiming through
-  `claim_pending_meeting_v2`, ffmpeg-direct HLS extraction, and one re-scrape on 404.
+- **PR2 is merged:** [#33](https://github.com/airwolff/duly_noted/pull/33), squash `c5d61cb`,
+  2026-12-10. The worker claims through `claim_pending_meeting_v2` and extracts THS audio with
+  ffmpeg.
+- **PR3 (cron discovery) is open on `feat/ths-cron`, waiting for the user's review.** It adds a
+  THS archive parser, per-location discovery capped at 20 probes per run, and wiring in
+  `worker-cron/src/index.ts`. A live dry run on 2026-12-10, with the database stubbed and the
+  seed's patterns at 30 days, found 5 meetings: Thomaston 78151, Union 77988 and 77324,
+  Searsport 77070 and 77069. That's about $7 once processed, not the plan's ~$12.
 
-**Single next action:** ask the user about PR2. Once it's merged, build **PR3, cron discovery**,
-on `feat/ths-cron` from `main`.
+**Single next action:** ask the user about PR3. Once it's merged, build **PR4, the reader HLS
+player**, on `feat/ths-reader` from `main`.
+
+**Worker resume (the user's call):** recommended now. No row is in a state the worker processes,
+so it would only poll idle. That proves PR2 boots on Render, and PR5 needs it anyway.
 
 **Cron is suspended on purpose** (the user, 2026-12-10). It is not broken. PR3 is verified by
-tests only until the user resumes it; THS discovery can't be watched live before then.
+tests and a live dry run with a stubbed database; real inserts start only when the user resumes
+the cron.
 
 **Pipeline:** the Render worker is suspended (the user's statement, not seen). Nothing is being
 processed, which is deliberate. The worker picks up PR2's code only when it is resumed, so PR5
@@ -159,7 +168,7 @@ still `failed`.
    `apps/worker/.env.local`:
    `curl "$SUPABASE_URL/rest/v1/meetings?select=source,ths_page_url&limit=1"`
    It should return rows, not `42703`. A green Migrate workflow alone isn't proof. Free.
-2. **PR2 `feat/ths-worker`.** Built 2026-12-10, open for review.
+2. **PR2 `feat/ths-worker`.** Merged 2026-12-10 (#33).
    - New `packages/shared/src/ths/`: `urls.ts`, `stream-page.ts`, `playlist.ts`, `fetch.ts`, with
      Zod.
    - Real trimmed fixtures in `packages/shared/src/ths/__fixtures__/`. Re-fetch them; the session
@@ -172,7 +181,8 @@ still `failed`.
    - New `ths-source.ts`, which re-scrapes once on 404.
    - Branch in `run.ts`.
    - No money is spent; the worker stays suspended.
-3. **PR3 `feat/ths-cron`.**
+3. **PR3 `feat/ths-cron`.** Built 2026-12-10, open for review. The archive parser went in
+   `apps/worker-cron/src/ths-archive.ts`, not shared, since only the cron uses it.
    - `apps/worker-cron/src/ths-discover.ts`: one archive fetch per location, first-matching-board,
      a cap of 20 probes per location per run, insert only on master 200 plus `#EXT-X-ENDLIST`.
    - Export `dateFromText` from `meeting-date.ts`.
