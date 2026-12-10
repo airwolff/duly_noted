@@ -124,7 +124,13 @@ publication_id = $? AND role = 'admin'`. RLS on the underlying
   memoization. Cloudflare Pages handles edge caching; introducing a
   separate cache layer is premature.
 
-## 5. YouTube embed
+## 5. Video players
+
+One player per meeting page, chosen by `meetings.source`. Both players sit
+behind the same `MeetingPlayer` context, so agenda `PlayButton`s and search
+`#segment-<id>` links cue them identically.
+
+### YouTube (`source = 'youtube'`)
 
 - YouTube `<iframe>` with `?start={seconds}` in the URL. Do NOT use
   the IFrame Player API for seek operations at v1 — the keyframe-aligned
@@ -139,6 +145,36 @@ publication_id = $? AND role = 'admin'`. RLS on the underlying
   by remounting the iframe with that segment's `?start=` (and `autoplay=1`).
   That keeps the `?start=` pattern above — no API seek — while avoiding the
   ~30–40 players that one iframe per segment loaded on page open.
+
+### Town Hall Streams HLS (`source = 'ths'`, ADR 0026)
+
+- **One persistent element.** A single `<video controls playsInline>`
+  plays `meetings.ths_hls_url` in a client component (`// client:` comment
+  required).
+- **Native HLS first.** Use native HLS when
+  `video.canPlayType('application/vnd.apple.mpegurl')` is non-empty
+  (Safari).
+- **hls.js only where needed.** Otherwise load hls.js with a dynamic
+  `import('hls.js')` inside the component, so the library is fetched only on
+  THS meeting pages. Never import it statically, and never from a shared
+  module that YouTube pages load.
+- **Seek by `currentTime`, not by remounting.** A `PlayButton` cue sets
+  `video.currentTime` to the segment start, waiting for `loadedmetadata`
+  if the media isn't ready, and calls `play()` only for click-initiated
+  cues. A `#segment-` hash cue seeks without autoplay. This deliberately
+  differs from the YouTube remount pattern: HLS has no `?start=` URL
+  parameter, and remounting would re-fetch the manifest and rebuffer on
+  every jump.
+- **Dead-stream fallback.** Mirror the B3 fallback pattern rather than
+  inventing a second one. When the manifest fails to load (hls.js fatal
+  manifest errors, or a native `MediaError` before metadata loads),
+  replace the player with a fallback panel. It reads "Source video no
+  longer available on Town Hall Streams" and shows the cued timestamp, the
+  cued excerpt and a link to `meetings.ths_page_url`. Agenda timestamps,
+  transcript, summary and excerpts stay rendered. The panel never writes to
+  the database.
+- **"Watch the full meeting" link** points at `meetings.ths_page_url` for
+  THS meetings.
 
 ## 6. Styling
 
