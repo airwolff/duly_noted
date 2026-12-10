@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildHlsInputArgs,
   buildTranscodeArgs,
   buildYtDlpArgs,
   isBlockedByYouTube,
@@ -89,5 +90,46 @@ describe('buildTranscodeArgs', () => {
     );
     expect(args.indexOf('-i')).toBeLessThan(args.indexOf('/tmp/in.source.opus'));
     expect(args.at(-1)).toBe(OUT);
+  });
+
+  it('keeps the YouTube argv byte-identical when no input args are given', () => {
+    expect(buildTranscodeArgs('/tmp/in.source.opus', OUT)).toEqual([
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      '/tmp/in.source.opus',
+      '-vn',
+      '-ac',
+      '1',
+      '-c:a',
+      'libopus',
+      '-b:a',
+      '24k',
+      '-vbr',
+      'constrained',
+      '-application',
+      'voip',
+      OUT,
+    ]);
+  });
+
+  it('puts input args before -i and leaves the output side unchanged (THS HLS)', () => {
+    const hls =
+      'https://cdn.townhallstreams.com/vod/_definst_/mp4:union_me/2026-11-17_7879809_Select_Board.mp4/playlist.m3u8';
+    const args = buildTranscodeArgs(hls, OUT, buildHlsInputArgs());
+    const i = args.indexOf('-i');
+    expect(args.slice(0, i)).toEqual([
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-nostdin',
+      '-rw_timeout',
+      '30000000',
+    ]);
+    expect(args[i + 1]).toBe(hls);
+    expect(args.slice(i + 2)).toEqual(buildTranscodeArgs('x', OUT).slice(6));
   });
 });

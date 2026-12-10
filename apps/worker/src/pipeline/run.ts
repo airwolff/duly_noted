@@ -5,7 +5,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@duly-noted/db';
 import { composeWebhookUrl } from '@duly-noted/shared';
 import { claimPendingMeeting } from './claim.js';
-import { extractAudio } from './extract.js';
+import { extractHlsAudio, extractYouTubeAudio } from './extract.js';
+import { resolveThsHlsUrl } from './ths-source.js';
 import { uploadAudio, signAudioUrl } from './upload.js';
 import { submitToAssemblyAI } from './asr-submit.js';
 import { markFailed } from './fail.js';
@@ -67,16 +68,27 @@ export async function runPipelineOnce(deps: RunDeps): Promise<RunOutcome> {
 }
 
 async function runPendingOnce(deps: RunDeps): Promise<RunOutcome> {
-  const meeting = await claimPendingMeeting(deps.supabase);
-  if (!meeting) {
+  const claim = await claimPendingMeeting(deps.supabase);
+  if (!claim) {
     return { kind: 'idle' };
   }
+  if (claim.kind === 'malformed') {
+    await markFailed(deps.supabase, claim.meetingId, claim.message);
+    return { kind: 'failed', meetingId: claim.meetingId, message: claim.message };
+  }
+  const { meeting } = claim;
 
   let workDir: string | undefined;
   try {
     workDir = await mkdtemp(path.join(tmpdir(), 'duly-noted-'));
     const audioPath = path.join(workDir, `${meeting.id}.opus`);
-    await extractAudio(meeting.youtube_id, audioPath, deps.ytDlpProxyUrl);
+    if (meeting.source === 'ths') {
+      // Direct from the THS CDN, never through the proxy (ADR 0026).
+      const hlsUrl = await resolveThsHlsUrl(deps.supabase, meeting);
+      await extractHlsAudio(hlsUrl, audioPath);
+    } else {
+      await extractYouTubeAudio(meeting.youtube_id, audioPath, deps.ytDlpProxyUrl);
+    }
 
     const storagePath = await uploadAudio(deps.supabase, meeting.id, audioPath);
     const signedUrl = await signAudioUrl(deps.supabase, storagePath);

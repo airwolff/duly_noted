@@ -16,13 +16,22 @@ const FFMPEG_BINARY = process.env.FFMPEG_PATH ?? 'ffmpeg';
  * 24 kbps with opus's voip tuning is ample for speech; AssemblyAI downmixes
  * and resamples to 16 kHz mono anyway. Constrained VBR holds the rate: plain
  * VBR overshot to ~45 kbps on tonal input in testing. About 4 hours fits.
+ *
+ * `inputArgs` are input options and go before `-i`; the output side is the
+ * same for every source. THS uses this with an HLS URL as `inPath` and
+ * `-vn` drops its video track, so no video file is ever written (ADR 0026).
  */
-export function buildTranscodeArgs(inPath: string, outPath: string): string[] {
+export function buildTranscodeArgs(
+  inPath: string,
+  outPath: string,
+  inputArgs: readonly string[] = [],
+): string[] {
   return [
     '-hide_banner',
     '-loglevel',
     'error',
     '-y',
+    ...inputArgs,
     '-i',
     inPath,
     '-vn',
@@ -50,7 +59,24 @@ export function buildTranscodeArgs(inPath: string, outPath: string): string[] {
 export const AUDIO_FORMAT = 'worstaudio[acodec=opus]/worstaudio';
 
 /**
- * Build yt-dlp's argv. Split out from `extractAudio` so the proxy wiring is
+ * Input options for reading a THS HLS stream. `-nostdin` keeps ffmpeg from
+ * reading the worker's stdin; `-rw_timeout` (microseconds) fails a stalled
+ * segment fetch after 30 s instead of hanging the tick. ffmpeg's hls demuxer
+ * passes `rw_timeout` on to each segment request.
+ */
+export function buildHlsInputArgs(): string[] {
+  return ['-nostdin', '-rw_timeout', '30000000'];
+}
+
+/**
+ * Upper bound on one THS extraction. Step 0 pulled at ~20× realtime from
+ * Render, so a 4-hour meeting takes ~12 minutes; an hour means something is
+ * wrong.
+ */
+export const HLS_EXTRACT_TIMEOUT_MS = 60 * 60 * 1000;
+
+/**
+ * Build yt-dlp's argv. Split out from `extractYouTubeAudio` so the proxy wiring is
  * unit-testable without spawning the binary. `--proxy` leads because yt-dlp
  * reads global options before the target url.
  */
@@ -113,7 +139,7 @@ export function isBlockedByYouTube(detail: string): boolean {
  * claim, like the vendor-call retries; a row that exhausts it still fails and
  * waits for a manual reset.
  */
-export async function extractAudio(
+export async function extractYouTubeAudio(
   youtubeId: string,
   outPath: string,
   proxyUrl?: string,
@@ -133,6 +159,28 @@ export async function extractAudio(
     throw new Error(`ffmpeg transcode failed for ${youtubeId}: ${detail}`);
   } finally {
     await rm(sourcePath, { force: true });
+  }
+}
+
+/**
+ * Extract opus audio straight from a Town Hall Streams HLS playlist. ffmpeg
+ * reads the stream and writes the transcoded audio in one pass: no yt-dlp
+ * (it has no THS extractor) and no proxy (root CLAUDE.md §6; THS serves
+ * Render directly, and full-video pulls through a per-GB proxy are a cost
+ * change). Throws with ffmpeg's stderr on failure.
+ */
+export async function extractHlsAudio(hlsUrl: string, outPath: string): Promise<void> {
+  try {
+    await execFileAsync(FFMPEG_BINARY, buildTranscodeArgs(hlsUrl, outPath, buildHlsInputArgs()), {
+      timeout: HLS_EXTRACT_TIMEOUT_MS,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } catch (err) {
+    const e = err as { stderr?: string; message?: string; killed?: boolean };
+    const detail = e.killed
+      ? `timed out after ${HLS_EXTRACT_TIMEOUT_MS / 60_000} minutes`
+      : e.stderr?.trim() || e.message || 'unknown ffmpeg failure';
+    throw new Error(`ffmpeg HLS extraction failed for ${hlsUrl}: ${detail}`);
   }
 }
 
