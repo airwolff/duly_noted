@@ -7,7 +7,7 @@ import { formatMeetingDate } from '@/lib/format-meeting-date.js';
 import { formatDuration } from '@/lib/format-duration.js';
 import { Breadcrumbs } from '@/components/breadcrumbs.js';
 import { SegmentCard } from '@/components/segment-card.js';
-import { MeetingPlayer } from '@/components/meeting-player.js';
+import { MeetingPlayer, type MeetingVideo } from '@/components/meeting-player.js';
 import { stripUtteranceMarkers } from '@/lib/clean-excerpt.js';
 import type { Database } from '@duly-noted/db';
 
@@ -20,7 +20,7 @@ type SegmentRow = Database['public']['Tables']['segments']['Row'];
 // (audio_url, asr_transcript_id, transcript_url, last_error) that anon has no
 // grant on under the public_read policies.
 const MEETING_COLUMNS =
-  'id, board_id, status, title, meeting_date, summary, duration_seconds, youtube_id';
+  'id, board_id, status, title, meeting_date, summary, duration_seconds, source, youtube_id, ths_hls_url, ths_page_url';
 const SEGMENT_COLUMNS =
   'id, meeting_id, sequence_order, marker_type, title, description, start_time_seconds, end_time_seconds, transcript_excerpt';
 
@@ -33,7 +33,10 @@ type MeetingWithSegments = Pick<
   | 'meeting_date'
   | 'summary'
   | 'duration_seconds'
+  | 'source'
   | 'youtube_id'
+  | 'ths_hls_url'
+  | 'ths_page_url'
 > & {
   segments: SegmentRow[];
 };
@@ -61,13 +64,13 @@ export default async function MeetingPage({
 
   const meeting = data as unknown as MeetingWithSegments | null;
   if (!meeting) notFound();
-  // Town Hall Streams meetings carry no youtube_id (ADR 0026). Until the reader
-  // has an HLS player, 404 them rather than render a broken YouTube embed.
-  const youtubeId = meeting.youtube_id;
-  if (!youtubeId) notFound();
+  const source = sourceOf(meeting);
+  // The meetings_source_ids CHECK makes this unreachable for real rows; a
+  // published meeting with no playable source 404s rather than rendering a
+  // broken player.
+  if (!source) notFound();
 
   const segments = sortSegments(meeting.segments ?? []);
-  const youtubeWatch = `https://www.youtube.com/watch?v=${youtubeId}`;
   const date = formatMeetingDate(meeting.meeting_date);
   const meta = [formatDuration(meeting.duration_seconds), `${segments.length} agenda items`].filter(
     Boolean,
@@ -86,7 +89,7 @@ export default async function MeetingPage({
         ]}
       />
       <MeetingPlayer
-        youtubeId={youtubeId}
+        video={source.video}
         segments={segments.map((s) => ({
           id: s.id,
           title: s.title,
@@ -103,8 +106,8 @@ export default async function MeetingPage({
         <p className="mt-2 text-stone-600">
           {meta.join(' · ')}
           {' · '}
-          <a href={youtubeWatch} className="text-blue-800 hover:underline" rel="noreferrer">
-            Watch the full meeting on YouTube
+          <a href={source.watchUrl} className="text-blue-800 hover:underline" rel="noreferrer">
+            Watch the full meeting on {source.watchLabel}
           </a>
         </p>
         {meeting.summary && (
@@ -138,4 +141,27 @@ export default async function MeetingPage({
       </MeetingPlayer>
     </main>
   );
+}
+
+/**
+ * The player and "watch the full meeting" link for a meeting, by
+ * `meetings.source` (ADR 0026). Null when the source's columns are missing.
+ */
+function sourceOf(
+  meeting: Pick<MeetingRow, 'source' | 'youtube_id' | 'ths_hls_url' | 'ths_page_url'>,
+): { video: MeetingVideo; watchUrl: string; watchLabel: string } | null {
+  if (meeting.source === 'ths') {
+    if (!meeting.ths_hls_url || !meeting.ths_page_url) return null;
+    return {
+      video: { kind: 'hls', src: meeting.ths_hls_url, pageUrl: meeting.ths_page_url },
+      watchUrl: meeting.ths_page_url,
+      watchLabel: 'Town Hall Streams',
+    };
+  }
+  if (!meeting.youtube_id) return null;
+  return {
+    video: { kind: 'youtube', youtubeId: meeting.youtube_id },
+    watchUrl: `https://www.youtube.com/watch?v=${meeting.youtube_id}`,
+    watchLabel: 'YouTube',
+  };
 }
