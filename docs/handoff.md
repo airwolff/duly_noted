@@ -1,4 +1,4 @@
-# Handoff — `feat/ths-schema-docs` — 2026-12-03
+# Handoff — `feat/ths-worker` — 2026-12-10
 
 Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
 `docs/spikes/ths-build-prompt.md` (the task brief), ADR
@@ -11,22 +11,34 @@ ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-a
 
 ## ▶ Resume here
 
-**Building Town Hall Streams (THS) ingestion for Thomaston, Union and Searsport. PR1 of 4 is open
-and waiting for the user's review:
-[PR #32](https://github.com/airwolff/duly_noted/pull/32)** (branch `feat/ths-schema-docs`, commit
-`fcb6e5c`). PR CI is green. It is **not merged**, so its migration is not in cloud:
-`meetings.source` returns `42703 column meetings.source does not exist`.
+**Building Town Hall Streams (THS) ingestion for Thomaston, Union and Searsport.**
 
-**Single next action:** ask the user about #32. If they merged it, check the migration landed
-(see Next steps 1), then build **PR2, worker extraction**, on a new branch `feat/ths-worker` from
-`main`. If #32 is still open, ask whether to stack PR2 on `feat/ths-schema-docs` or wait.
+- **PR1 is merged:** [#32](https://github.com/airwolff/duly_noted/pull/32), squash `a39d92a`,
+  2026-12-10. Migrate ran green, and cloud was checked by read-only query: `meetings.source` and
+  `ths_page_url` exist, every existing row is `youtube`, and `boards.ths_location_id` exists.
+- **PR2 (worker extraction) is open on `feat/ths-worker`, waiting for the user's review.** It has
+  the shared THS parsers with real fixtures re-fetched 2026-12-10, the worker claiming through
+  `claim_pending_meeting_v2`, ffmpeg-direct HLS extraction, and one re-scrape on 404.
 
-**One blocker to raise before PR3 (cron):** `worker-cron` looks dead. No `meetings` row has been
-created since `2026-10-31T21:14Z`, although four YouTube boards have 365-day horizons. The user
-needs to check the Render cron dashboard. See Live state.
+**Single next action:** ask the user about PR2. Once it's merged, build **PR3, cron discovery**,
+on `feat/ths-cron` from `main`.
+
+**Cron is suspended on purpose** (the user, 2026-12-10). It is not broken. PR3 is verified by
+tests only until the user resumes it; THS discovery can't be watched live before then.
 
 **Pipeline:** the Render worker is suspended (the user's statement, not seen). Nothing is being
-processed, which is deliberate.
+processed, which is deliberate. The worker picks up PR2's code only when it is resumed, so PR5
+(drop the old claim RPC) waits on the user confirming the Render build.
+
+## What happened 2026-12-10
+
+- Refreshed `docs/sprint.md`: THS is item 3a ahead of B9 and B7, and the final audit is scoped
+  to the **full app** (the user's decision).
+- Merged #32 at the user's request, then verified cloud (above).
+- Built PR2. ffmpeg accepted the exact HLS argv in a 30 s local pull of the Union 2026-11-17
+  stream: exit 0, mono opus, 30.0 s.
+- **Don't call worker RPCs to "check" them.** `claim_pending_meeting_v2` really claims a row and
+  moves it to `extracting`. Verify a migration with read-only selects only.
 
 ## What happened this session (2026-12-01 → 12-03)
 
@@ -120,7 +132,7 @@ There are no THS towns or boards yet; the seed is the on-switch, after PR4.
 **Cron looks dead.** The newest `meetings.created_at` is `2026-10-31T21:14:16Z`. With four YouTube
 boards at 365-day horizons, a live hourly cron should have catalogued November meetings by now. It
 may be failing (for example on env or `YOUTUBE_API_KEY`), or suspended alongside the worker. This
-isn't verified, and only the Render dashboard can settle it. Rechecked 2026-12-10: the newest
+isn't verified, and only the Render dashboard can settle it. Rechecked 2026-12-10, and the user confirmed the cron is suspended on purpose: the newest
 `created_at` is still `2026-10-31T21:14:16Z`, `demo.public_read` is `true`, and `17ca2eb0` is
 still `failed`.
 
@@ -143,11 +155,11 @@ still `failed`.
 
 **THS build, in order, stopping for user review after each PR:**
 
-1. **When #32 is merged, verify cloud.** Run this with the service-role key from
+1. ~~**When #32 is merged, verify cloud.**~~ Done 2026-12-10. Run this with the service-role key from
    `apps/worker/.env.local`:
    `curl "$SUPABASE_URL/rest/v1/meetings?select=source,ths_page_url&limit=1"`
    It should return rows, not `42703`. A green Migrate workflow alone isn't proof. Free.
-2. **PR2 `feat/ths-worker`.**
+2. **PR2 `feat/ths-worker`.** Built 2026-12-10, open for review.
    - New `packages/shared/src/ths/`: `urls.ts`, `stream-page.ts`, `playlist.ts`, `fetch.ts`, with
      Zod.
    - Real trimmed fixtures in `packages/shared/src/ths/__fixtures__/`. Re-fetch them; the session
@@ -200,8 +212,8 @@ still `failed`.
   before this PR revokes only `from public`. To check, run the query in the #32 description in the
   SQL Editor. Fixing it needs a new migration revoking `from anon, authenticated`, and only with the
   user's go-ahead.
-- **Is worker-cron meant to be running?** If yes, it's broken. If it was suspended deliberately, THS
-  discovery stays off until it's resumed.
+- ~~**Is worker-cron meant to be running?**~~ Answered 2026-12-10: suspended on purpose. THS
+  discovery stays off until the user resumes it.
 - **When to resume the worker.** THS meetings and any manually-promoted YouTube meetings only
   progress then, and that's when ASR and LLM money is spent (about $1.70 per two-hour meeting).
 - **Make the repo private?** The old client name is in past commits and PR text. Left public by the

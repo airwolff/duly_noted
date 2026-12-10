@@ -1,0 +1,30 @@
+<!-- Trimmed from https://townhallstreams.com/stream.php?location_id=141&id=78331 (Thomaston Select Board, upcoming, :443 variant), fetched 2026-12-10. Real page lines, cut to the player script, the commented sample.mp4 fallbacks and the URL-encoded reload copy. -->
+            <script>
+        document.addEventListener("DOMContentLoaded", function() {
+	if(typeof jwplayer === "function") {
+                var originalFile = "https://cdn.townhallstreams.com:443/vod/_definst_/mp4:thomaston_me/2026-12-14_1312179_Thomaston_Select_Board_Meeting.mp4/playlist.m3u8";
+                var resolveFile = (typeof thsPlayableHlsUrl === "function")
+                    ? thsPlayableHlsUrl(originalFile)
+                    : Promise.resolve(originalFile);
+
+                resolveFile.then(function(file) {
+                jwplayer("myElement").setup({
+                    file: file,
+                    type: (/playlist\.m3u8/i.test(originalFile) || /^blob:/i.test(file)) ? "hls" : undefined,
+			displaycaptions: true,
+<!-- … -->
+	jwplayer("myElement").onSetupError(function(event){ 
+		console.log("onSetupError event ... ");  
+            //   jwplayer("myElement").setup({ width: 960,height: 600, "autostart": false, file:"https://5bbb19a5c6aad.streamlock.net/vod/sample.mp4/playlist.m3u8",image:"https://townhallstreams.com/errorstream.png"});
+        	//   jwplayer('myElement').setControls(false);
+
+        	  checkFirewall();
+	});   
+    jwplayer("myElement").onError(function (event) { 
+	  console.log("onError event ... ");  
+    //   jwplayer("myElement").setup({ width: 960,height: 600, "autostart": false, file:"https://5bbb19a5c6aad.streamlock.net/vod/sample.mp4/playlist.m3u8",image:"https://townhallstreams.com/errorstream.png"});
+	//   jwplayer('myElement').setControls(false); 
+<!-- … -->
+  function reloadPlayer(){
+	  var url = "https%3A%2F%2Fcdn.townhallstreams.com%3A443%2Fvod%2F_definst_%2Fmp4%3Athomaston_me%2F2026-12-14_1312179_Thomaston_Select_Board_Meeting.mp4%2Fplaylist.m3u8";
+	  var newURL = "player.php?url="+url;

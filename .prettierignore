@@ -10,3 +10,4 @@ supabase/.branches
 docs/audits/*.md
 docs/workflows/*.md
 .claude/skills/**/*.md
+**/__fixtures__/**

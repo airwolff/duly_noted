@@ -20,3 +20,5 @@ export * from './segmentation/index.js';
 export * from './summarization/index.js';
 
 export * from './embedding/index.js';
+
+export * from './ths/index.js';
