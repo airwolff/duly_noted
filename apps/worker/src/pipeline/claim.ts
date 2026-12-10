@@ -45,9 +45,8 @@ export type ClaimResult =
  * `malformed` rather than throwing, so the caller can mark it failed instead
  * of leaving it orphaned in `extracting`.
  *
- * v2 replaces `claim_pending_meeting()`, which now claims YouTube rows only
- * and is dropped by the THS contract migration (ADR 0026) once this worker
- * is confirmed deployed.
+ * v2 replaced `claim_pending_meeting()`, which the THS contract migration
+ * (20261210200000, ADR 0026) dropped.
  */
 export async function claimPendingMeeting(
   supabase: SupabaseClient<Database>,

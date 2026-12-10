@@ -805,9 +805,9 @@ alter table public.meetings alter column youtube_id drop not null;
 
 **RPCs.**
 
-- **`claim_pending_meeting()`** keeps its signature, security mode and grants. It now claims only `source = 'youtube'`, so a pre-THS worker build can never claim a THS row.
+- **`claim_pending_meeting()`** kept its signature, security mode and grants in the expand step, but claimed only `source = 'youtube'`, so a pre-THS worker build could never claim a THS row.
 - **`claim_pending_meeting_v2()`** (new, SECURITY DEFINER, service_role only) uses the same `FOR UPDATE SKIP LOCKED` claim. It returns `(id, board_id, source, youtube_id, ths_hls_url, ths_page_url, title, duration_seconds)`.
-- **Contract step:** a later migration drops `claim_pending_meeting()` once the deployed worker build calls v2.
+- **Contract step (done):** `20261210200000_ths_source_contract.sql` drops `claim_pending_meeting()`. It shipped after the live worker build (27d04a3, confirmed 2026-12-10) was calling v2.
 - **Unchanged:** `claim_summarizing_meeting()` (its `youtube_id` is null for THS rows and unused) and `auto_promote_for_board()`.
 
 **GRANTs.**

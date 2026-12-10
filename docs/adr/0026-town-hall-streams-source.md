@@ -107,8 +107,8 @@ THS facts that shape the design (checked against the live site 2026-12-01/02):
   claims only `source = 'youtube'` rows, so a worker built before the THS
   code can never claim a THS row. The new `claim_pending_meeting_v2()`
   returns the source columns and is what the THS-aware worker calls. The
-  legacy function is dropped in a later migration, once the deployed worker
-  build calls v2.
+  legacy function was dropped by `20261210200000_ths_source_contract.sql`
+  once the live worker build was confirmed calling v2 (2026-12-10).
 - **The board rows are the on-switch.** THS towns and boards are data,
   applied by hand in the SQL Editor after the worker, cron and reader
   changes are all live. Meetings auto-publish, so the reader has to be ready
