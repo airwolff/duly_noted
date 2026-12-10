@@ -1,6 +1,7 @@
 import { createServiceClient } from '@duly-noted/db';
 import { loadEnv } from './env.js';
 import { discoverForBoard } from './discover.js';
+import { discoverThsLocation, type ThsBoard } from './ths-discover.js';
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -11,8 +12,11 @@ async function main(): Promise<void> {
 
   const { data: boards, error } = await supabase
     .from('boards')
-    .select('id, youtube_channel_id, uploads_playlist_id, ingest_since_days, title_pattern')
-    .not('youtube_channel_id', 'is', null);
+    .select(
+      'id, created_at, youtube_channel_id, uploads_playlist_id, ths_location_id, ingest_since_days, title_pattern',
+    )
+    .or('youtube_channel_id.not.is.null,ths_location_id.not.is.null')
+    .order('created_at', { ascending: true });
   if (error) {
     console.error(`cron tick ${new Date().toISOString()} boards query failed: ${error.message}`);
     process.exit(1);
@@ -24,7 +28,8 @@ async function main(): Promise<void> {
   let totalPromoted = 0;
   let exitCode = 0;
 
-  for (const board of boards ?? []) {
+  const youtubeBoards = (boards ?? []).filter((b) => b.youtube_channel_id !== null);
+  for (const board of youtubeBoards) {
     try {
       const outcome = await discoverForBoard(
         { supabase, apiKey: env.YOUTUBE_API_KEY },
@@ -53,8 +58,38 @@ async function main(): Promise<void> {
     }
   }
 
+  // Town Hall Streams: one archive fetch per location, shared by every board
+  // on it (root CLAUDE.md §6, ADR 0026).
+  const thsByLocation = new Map<number, ThsBoard[]>();
+  for (const b of boards ?? []) {
+    if (b.ths_location_id === null) continue;
+    const group = thsByLocation.get(b.ths_location_id) ?? [];
+    group.push({
+      id: b.id,
+      ths_location_id: b.ths_location_id,
+      ingest_since_days: b.ingest_since_days,
+      title_pattern: b.title_pattern,
+      created_at: b.created_at,
+    });
+    thsByLocation.set(b.ths_location_id, group);
+  }
+  for (const [locationId, locationBoards] of thsByLocation) {
+    try {
+      const o = await discoverThsLocation({ supabase }, locationId, locationBoards);
+      totalInserted += o.inserted;
+      totalPromoted += o.promoted;
+      console.log(
+        `cron ths location=${locationId} rows=${o.rows} matched=${o.matched} inserted=${o.inserted} not_ready=${o.notReady} deferred=${o.deferred} promoted=${o.promoted}`,
+      );
+    } catch (err) {
+      exitCode = 1;
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`cron ths location=${locationId} failed: ${message}`);
+    }
+  }
+
   console.log(
-    `cron tick ${startedAt} done boards=${boards?.length ?? 0} inserted=${totalInserted} refreshed=${totalRefreshed} promoted=${totalPromoted}`,
+    `cron tick ${startedAt} done boards=${boards?.length ?? 0} ths_locations=${thsByLocation.size} inserted=${totalInserted} refreshed=${totalRefreshed} promoted=${totalPromoted}`,
   );
   process.exit(exitCode);
 }
