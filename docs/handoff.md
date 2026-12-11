@@ -1,4 +1,4 @@
-# Handoff — `test/b7-smoke-and-qa` — 2026-12-11
+# Handoff — `feat/login-minimal` — 2026-12-11
 
 Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
 `docs/spikes/ths-build-prompt.md` (the task brief), ADR
@@ -31,10 +31,9 @@ ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-a
   - signed-in users see public publications (done, #42)
   - login UX is a short item after B7 and before the audit (scope to confirm at pickup)
 
-**Single next action:** after #43 merges, ask Andy for the login-UX scope: a minimal "Admin" link
-plus sign-out, or a sign-in header on every page. Include turning off Supabase direct sign-ups and
-confirming that admin invites still work. Then run the full-app `/code-audit` (sprint item 6),
-with the B7 carry-overs listed in `docs/sprint.md`.
+**Single next action:** once the login PR (sprint item 5a) is merged and Andy has turned off "Allow
+new users to sign up" in the Supabase dashboard, run the full-app `/code-audit` (sprint item 6), with
+the B7 carry-overs listed in `docs/sprint.md`.
 
 **Gotchas learned this session:**
 
