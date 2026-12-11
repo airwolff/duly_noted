@@ -2,15 +2,17 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from './service-client.js';
 import type { Database } from './types.js';
+import { localSupabaseEnv } from './test-env.js';
 
 // Slice 7 integration tests: invitations table + auth.users trigger +
-// RPCs. Skipped unless local Supabase env vars are set; CI runs with
-// these unset.
+// RPCs. Needs a local Supabase stack; the CI db-tests job
+// provides one (see ./test-env.ts).
 
-const url = process.env.SUPABASE_URL;
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const anonKey = process.env.SUPABASE_ANON_KEY;
-const skip = !url || !serviceKey || !anonKey;
+const env = localSupabaseEnv();
+const skip = env === null;
+const url = env?.url;
+const serviceKey = env?.serviceKey;
+const anonKey = env?.anonKey;
 
 const TEST_PASSWORD = 'invitations-test-password-1234';
 

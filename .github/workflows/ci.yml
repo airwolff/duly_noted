@@ -39,6 +39,66 @@ jobs:
       - name: Format check
         run: pnpm format:check
 
+  # B7: database integration tests (packages/db/src/rls.test.ts,
+  # invitations.test.ts) against a local Supabase stack. `supabase start`
+  # applies every migration from scratch plus supabase/seed.sql, so this job
+  # also proves the migration history applies cleanly to an empty database.
+  # DB_TESTS_REQUIRED=1 makes those tests fail rather than skip if the stack's
+  # settings don't reach them (packages/db/src/test-env.ts).
+  db-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read Node version
+        id: node
+        run: echo "version=$(cat .nvmrc)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.122.1
+
+      # The tests need Postgres, Auth, PostgREST and the API gateway. Storage
+      # stays up because a migration inserts into storage.buckets.
+      - name: Start local Supabase
+        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor
+
+      - name: Export local Supabase settings
+        run: |
+          supabase status -o env > /tmp/supabase.env
+          get() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" /tmp/supabase.env; }
+          url="$(get API_URL)"; anon="$(get ANON_KEY)"; service="$(get SERVICE_ROLE_KEY)"
+          if [ -z "$url" ] || [ -z "$anon" ] || [ -z "$service" ]; then
+            echo "::error::supabase status did not report API_URL, ANON_KEY and SERVICE_ROLE_KEY"
+            cut -d= -f1 /tmp/supabase.env
+            exit 1
+          fi
+          echo "::add-mask::$anon"
+          echo "::add-mask::$service"
+          {
+            echo "SUPABASE_URL=$url"
+            echo "SUPABASE_ANON_KEY=$anon"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$service"
+          } >> "$GITHUB_ENV"
+
+      - name: Database tests
+        env:
+          DB_TESTS_REQUIRED: '1'
+        run: pnpm -F @duly-noted/db test
+
   # B11: every supabase/functions/<name>/ must carry a matching deploy step in
   # deploy-functions.yml. Slice 7's invite-user shipped un-deployed to prod
   # because this was a manual check (CLAUDE.md §6). This job automates it at PR
