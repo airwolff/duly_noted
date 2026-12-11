@@ -39,8 +39,8 @@ jobs:
       - name: Format check
         run: pnpm format:check
 
-  # B7: database integration tests (packages/db/src/rls.test.ts,
-  # invitations.test.ts) against a local Supabase stack. `supabase start`
+  # B7: database integration tests (packages/db) and the worker's end-to-end
+  # pipeline test against a local Supabase stack. `supabase start`
   # applies every migration from scratch plus supabase/seed.sql, so this job
   # also proves the migration history applies cleanly to an empty database.
   # DB_TESTS_REQUIRED=1 makes those tests fail rather than skip if the stack's
@@ -114,6 +114,13 @@ jobs:
         env:
           DB_TESTS_REQUIRED: '1'
         run: pnpm -F @duly-noted/db test
+
+      # apps/worker/src/pipeline/e2e.test.ts: one meeting from pending to
+      # published through the real worker code, with vendors faked.
+      - name: Pipeline end-to-end test
+        env:
+          DB_TESTS_REQUIRED: '1'
+        run: pnpm -F worker exec vitest run src/pipeline/e2e.test.ts
 
   # B11: every supabase/functions/<name>/ must carry a matching deploy step in
   # deploy-functions.yml. Slice 7's invite-user shipped un-deployed to prod
