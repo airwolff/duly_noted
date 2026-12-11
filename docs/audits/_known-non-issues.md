@@ -102,7 +102,7 @@ keep the entry — do not delete. The history is the value.
 - Revisit when: a second publication onboards, OR an authenticated reader UI ships that could expose `meetings` rows across publications. Either reaches the predicate's first non-trivial evaluation.
 
 ## NI-009: packages/shared schemas not yet imported by Edge Functions
-- Status: Accepted
+- Status: Resolved (B9, #38, 2026-12-11): supabase/functions/search imports packages/shared/src/embedding; verified by CI deploy and a live search round trip
 - Source: Carry-forward from 2026-05-07 triage handoff; not raised as a Finding or Question in either audit
 - Date accepted: 2026-05-08
 - Scope: packages/shared/src/, supabase/functions/asr-webhook/
