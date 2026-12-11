@@ -76,6 +76,22 @@ jobs:
       - name: Start local Supabase
         run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor
 
+      # supabase/roles.sql sets the local default privileges to the cloud
+      # project's. If the CLI stops applying it, the local stack goes back to
+      # granting anon everything and the grant tests stop meaning anything.
+      - name: Check local default privileges match cloud
+        run: |
+          acl="$(psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -Atc \
+            "select defaclacl::text from pg_default_acl
+              where defaclrole = 'postgres'::regrole
+                and defaclnamespace = 'public'::regnamespace
+                and defaclobjtype = 'r'")"
+          echo "public tables default ACL: $acl"
+          case "$acl" in
+            *anon=Dxtm/*) echo "matches cloud" ;;
+            *) echo "::error::local default table privileges for anon are not cloud's Dxtm (supabase/roles.sql not applied?)"; exit 1 ;;
+          esac
+
       - name: Export local Supabase settings
         run: |
           supabase status -o env > /tmp/supabase.env
