@@ -62,3 +62,25 @@ end;
 $$;
 revoke all on function public.exec_sql_unsafe(text) from public;
 grant execute on function public.exec_sql_unsafe(text) to service_role;
+
+-- TEST-ONLY companion to exec_sql_unsafe that returns rows, as a jsonb array
+-- of objects. The database integration tests build fixtures and read
+-- trigger results with these two helpers (packages/db/src/test-sql.ts),
+-- because service_role holds only the grants it holds in cloud: no INSERT on
+-- publications/towns/boards and no access to memberships. Local stacks only;
+-- granted only to service_role.
+create or replace function public.query_sql_unsafe(sql text) returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  result jsonb;
+begin
+  execute format('select coalesce(jsonb_agg(t), ''[]''::jsonb) from (%s) t', sql)
+    into result;
+  return result;
+end;
+$$;
+revoke all on function public.query_sql_unsafe(text) from public;
+grant execute on function public.query_sql_unsafe(text) to service_role;
