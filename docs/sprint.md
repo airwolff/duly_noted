@@ -13,8 +13,8 @@ one approved exception: Town Hall Streams ingestion (item 3a, approved 2026-12-0
 **Ordering decision (2026-08-12, user):** the audit moves to **last**. It is the gate on "done,"
 not a checkpoint along the way. Nothing below waits on it.
 
-**Status refresh (2026-12-10):** items 1–2 are done. Item 3a (THS) is in progress, with PR1 of 5
-open. Items 3, 4 and 5 are not started. Item 6 is now scoped to the **full app**, not a commit
+**Status refresh (2026-12-11):** items 1–2 and 3a (THS, merged; cron paused by the user) are
+done. Item 4 (B9) has a PR open. Items 3 and 5 are not started. Item 6 is now scoped to the **full app**, not a commit
 range (user decision, 2026-12-10). Vimeo has had a feasibility spike only. It is not in this
 sprint and stays out of scope in root `CLAUDE.md` §7.
 
@@ -96,7 +96,7 @@ Stopping partway would leave either a half-applied expand migration (if #32 merg
 (`docs/spikes/vimeo-ths-feasibility-2026-12-01.md`). It needs a Vimeo API token, a datacenter
 egress test, and a SPEC/ADR change lifting root `CLAUDE.md` §7 before any build.
 
-## 4. B9 — unify the Edge Function embedding surface
+## 4. B9 — unify the Edge Function embedding surface — PR open 2026-12-11
 
 `SPEC.md` § B9. `supabase/functions/search/index.ts` redefines the OpenAI embeddings-response Zod
 schema (lines 43–55) and the `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` constants (21–22) inline
@@ -107,6 +107,10 @@ has eroded. Closes NI-009 and NI-020.
 Sequenced **before** item 5 so the pre-launch sweep exercises the unified surface.
 
 **Size:** one session. No SPEC change beyond deleting the backlog entry.
+
+**Status (2026-12-11):** built on `refactor/b9-edge-shared-embedding`. The approach is relative
+`.ts` imports, a per-function `deno.json` and `--use-api` deploy; details are in the handoff.
+NI-020 turned out never to have been registered, so only NI-009 needs a status change.
 
 ## 5. B7 — pre-launch test sweep
 

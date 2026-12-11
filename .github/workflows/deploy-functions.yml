@@ -21,8 +21,11 @@ jobs:
       - name: Deploy asr-webhook
         run: supabase functions deploy asr-webhook --project-ref "$SUPABASE_PROJECT_REF"
 
+      # --use-api bundles server-side and uploads files the function imports
+      # from outside supabase/functions (search imports
+      # packages/shared/src/embedding, B9). The Docker bundler does not.
       - name: Deploy search
-        run: supabase functions deploy search --project-ref "$SUPABASE_PROJECT_REF"
+        run: supabase functions deploy search --use-api --project-ref "$SUPABASE_PROJECT_REF"
 
       - name: Deploy invite-user
         run: supabase functions deploy invite-user --project-ref "$SUPABASE_PROJECT_REF"

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EMBEDDING_DIMENSIONS } from './constants.js';
+import { EMBEDDING_DIMENSIONS } from './constants.ts';
 
 /**
  * OpenAI embeddings response shape, narrowed to the fields the worker
