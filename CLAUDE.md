@@ -89,6 +89,7 @@ pnpm -F web dev                    # local Next.js dev server
 pnpm -F worker dev                 # local worker (tsx watch)
 pnpm -F worker start               # production worker entrypoint
 pnpm -F worker-cron start          # one-shot cron entrypoint (also runs locally)
+pnpm smoke [base-url]              # read-only production smoke check (docs/qa/reader-checklist.md)
 supabase start                     # local Postgres + Studio + Edge Functions runtime
 supabase migration new <n>         # create a migration
 supabase db reset                  # rebuild local DB from migrations + seed

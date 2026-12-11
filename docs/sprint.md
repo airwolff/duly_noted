@@ -13,10 +13,9 @@ one approved exception: Town Hall Streams ingestion (item 3a, approved 2026-12-0
 **Ordering decision (2026-08-12, user):** the audit moves to **last**. It is the gate on "done,"
 not a checkpoint along the way. Nothing below waits on it.
 
-**Status refresh (2026-12-11):** items 1–2 and 3a (THS, merged; cron paused by the user) are
-done. Item 4 (B9) has a PR open. Items 3 and 5 are not started. Item 6 is now scoped to the **full app**, not a commit
-range (user decision, 2026-12-10). Vimeo has had a feasibility spike only. It is not in this
-sprint and stays out of scope in root `CLAUDE.md` §7.
+**Status refresh (2026-12-11, later):** items 1–2, 3a (THS; cron paused by the user), 4 (B9, #38)
+and 5 (B7, #39–#43) are done. Next is item 5a (login UX), then item 6 (the full-app audit). Item 3 is
+not started. Vimeo is out of scope (spike only, root `CLAUDE.md` §7).
 
 ---
 
@@ -112,16 +111,31 @@ Sequenced **before** item 5 so the pre-launch sweep exercises the unified surfac
 `.ts` imports, a per-function `deno.json` and `--use-api` deploy; details are in the handoff.
 NI-020 turned out never to have been registered, so only NI-009 needs a status change.
 
-## 5. B7 — pre-launch test sweep
+## 5. ~~B7 — pre-launch test sweep~~ — done 2026-12-11
 
-`SPEC.md` § B7. End-to-end pipeline integration test, cross-publication RLS isolation coverage (the
-deferred Slice 5 gap in `packages/db/src/rls.test.ts` — towns / boards / meetings / segments
-policies are untested), production smoke pack, manual QA checklist for the reader surface.
+- **#39:** CI `db-tests` job. The db integration tests run against a local Supabase for the first
+  time, and every migration is applied from scratch.
+- **#40:** tenant-isolation tests (19). The local stack also gets cloud's default privileges
+  (`supabase/roles.sql`), plus test-only fixture helpers.
+- **#41:** end-to-end pipeline test, from pending to published, with vendors faked.
+- **#42:** signed-in readers see public publications (ADR 0027, Andy's decision).
+- **#43:** `pnpm smoke` (read-only production check, 16 checks) and `docs/qa/reader-checklist.md`.
 
-This is a slice in its own right, not an afternoon. It is the largest remaining piece of work
-before v1 is defensible.
+**Carry into the audit (item 6):**
 
-**Size:** a full slice. **Blocked on:** item 4.
+- the `asr-webhook`, `search` and `invite-user` Edge Functions have no tests
+- nonsense searches return 20 unrelated results (no similarity cut-off on the semantic arm)
+- cloud grants anon and authenticated TRUNCATE, TRIGGER and REFERENCES on public tables (not
+  reachable through PostgREST)
+- search isn't scoped to the URL's publication (ADR 0027)
+
+## 5a. Login UX — short item, decided 2026-12-11
+
+Reader pages have no sign-in link and no signed-in indicator, sign-out is only on `/`, and the
+admin invite page is reachable only by URL. Supabase `disable_signup` is false, though the login
+form uses `shouldCreateUser: false`. Scope (a minimal admin link plus sign-out, or a header on every
+page) is to be confirmed with Andy at pickup. It runs before the audit, so the audit sees the
+finished version.
 
 ## 6. Full-app `/code-audit` — the gate on "done"
 

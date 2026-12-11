@@ -1,4 +1,4 @@
-# Handoff — `refactor/b9-edge-shared-embedding` — 2026-12-11
+# Handoff — `test/b7-smoke-and-qa` — 2026-12-11
 
 Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
 `docs/spikes/ths-build-prompt.md` (the task brief), ADR
@@ -11,61 +11,40 @@ ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-a
 
 ## ▶ Resume here
 
-**B9 (the search Edge Function imports `packages/shared/src/embedding/`) is open as a PR. THS is
-finished but paused: the cron is suspended until a buyer is interested.**
+**B9 and B7 are done (or in the last PR). Next is the login-UX item, then the full-app audit.**
 
-- **THS is fully merged:**
-  - #32 to #35
-  - #36 (`1c13f2b`), the contract migration: `claim_pending_meeting()` dropped, Migrate green
-  - The seed is in cloud (boards 141, 140 and 175, 30 days, auto_promote on).
-- **The cron build was broken from Aug 12 to Dec 10, and #37 (`9570e3a`) fixed it.**
-  - `corepack enable` hit EROFS on Render's Node 24.24 image, so every cron deploy failed and
-    the cron kept running the August build `c7a1ac8`.
-  - That old build ran once on 2026-12-10 at 19:53 UTC and misfiled 54 YouTube rows onto the
-    Select Board boards. They were deleted with the user's OK at 20:48 UTC. All were
-    `discovered`, and nothing was spent.
-  - The cron is now live on `1c13f2b` and **suspended by the user** (2026-12-10, before its
-    21:00 run). The user wants no transcription spend until a buyer is interested. When the
-    cron resumes, its first run inserts the 5 THS meetings and they process at once (about
-    $7), if the date is still before about Jan 8. After that, the 30-day window drops them.
-    YouTube rows land `discovered` only.
-- **Migrate race (B12 evidence):** #37 and #36 were merged 3 s apart, and #37's Migrate run
-  failed with "Remote migration versions not found … repair --status reverted 20261210200000".
-  - It was harmless: #36's run applied the migration.
-  - **Never run that repair command.**
-  - Merge migration PRs one at a time. A `concurrency:` group on the Migrate workflow would fix
-    this; it was proposed but not done.
-- **Worker:** running on Render and idle (nothing `pending`).
+- **B9:** #38 (`35766f2`). The search Edge Function imports `packages/shared/src/embedding`
+  (`--use-api` deploy). It was verified live, and NI-009 is marked Resolved. NI-020 was never in
+  the registry.
+- **B7 (pre-launch test sweep):**
+  - #39, CI `db-tests` job
+  - #40, tenant isolation, plus `supabase/roles.sql` giving the local stack cloud's default
+    privileges
+  - #41, end-to-end pipeline test
+  - #42, ADR 0027: signed-in readers see public publications. Migrate is green.
+  - #43 (open), `pnpm smoke` and `docs/qa/reader-checklist.md`
+- **`pnpm smoke` against production, 2026-12-11:** 16/16 passed.
+- **THS:** finished and paused. The cron is suspended by the user until a buyer is interested.
+  The first run inserts 5 meetings (about $7) if it happens before about Jan 8. The worker is
+  running and idle.
+- **Andy's decisions, 2026-12-11:**
+  - signed-in users see public publications (done, #42)
+  - login UX is a short item after B7 and before the audit (scope to confirm at pickup)
 
-**B9 (this branch).**
+**Single next action:** after #43 merges, ask Andy for the login-UX scope: a minimal "Admin" link
+plus sign-out, or a sign-in header on every page. Include turning off Supabase direct sign-ups and
+confirming that admin invites still work. Then run the full-app `/code-audit` (sprint item 6),
+with the B7 carry-overs listed in `docs/sprint.md`.
 
-- **What changed:**
-  - `supabase/functions/search` imports `EMBEDDING_MODEL` and `openaiEmbeddingResponseSchema` from
-    `packages/shared/src/embedding/index.ts` by relative path. `zod` is mapped in `search/deno.json`.
-  - Shared embedding files use `.ts` relative imports. `rewriteRelativeImportExtensions` in
-    `tsconfig.base.json` emits `.js`.
-  - The deploy step for search uses `--use-api`. The Docker bundler doesn't upload out-of-tree
-    files.
-- **Verified locally:**
-  - `deno check` passes.
-  - A Deno smoke run validates and rejects correctly.
-  - The `--use-api` CLI, run with a fake token, listed all four shared files plus `deno.json` for
-    upload.
-- **Not yet verified:** the real CI deploy, and a search round trip against cloud after merge.
+**Gotchas learned this session:**
 
-**Single next action:**
-
-1. After the user merges B9, check that Deploy Edge Functions is green.
-2. Run one search round trip against cloud: POST `functions/v1/search` with the anon key and a
-   query such as "budget", expecting 200 with results.
-3. On success, ask the user how NI-009 should be marked Resolved. `_known-non-issues.md` is
-   hook-protected against Edit/Write.
-4. Note that **NI-020 was never written to the registry**. It exists only in
-   `docs/audits/2026-05-11-slice-6-hybrid-search-fix-brief.md`, so there's nothing to close.
-5. Then move to B7.
-
-**On deploy failure:** the old search function stays deployed, because a failed deploy doesn't
-replace it. Revert the PR.
+- **The local test database mirrors cloud's grants.** That's on purpose (CLAUDE.md §6). Test
+  fixtures for publications, towns, boards and memberships go through
+  `packages/db/src/test-sql.ts`.
+- **Merge migration PRs one at a time.** Back-to-back merges race the Migrate workflow (B12
+  evidence, 2026-12-10). Never run the "repair" command its failure suggests.
+- **The cron build was broken from Aug to Dec** by `corepack enable` (EROFS). #37 fixed it.
+- **Never call `claim_*` RPCs against production to "check" them.** They claim real rows.
 
 **Browser check (PR4, 2026-12-10):** a scratch page ran the hls.js light build in Chrome
 against the real Union 2026-11-17 stream.
