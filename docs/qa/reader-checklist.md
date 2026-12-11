@@ -1,0 +1,91 @@
+# Reader QA checklist
+
+Manual checks for what a script can't see: playback, seeking, sign-in email
+and layout. Run it before a demo or launch, and after any change to the reader,
+auth or players. It takes about 20 minutes. Record each run in the table at
+the bottom.
+
+Start with the automated check, which covers page loads, the root and admin
+redirects, search and anonymous data exposure:
+
+```
+pnpm smoke                              # production
+pnpm smoke https://<preview>.pages.dev  # a Cloudflare preview
+```
+
+All checks should pass before you start the manual list.
+
+Use a private/incognito window for "signed out" steps. Check in **Chrome**
+and **Safari** (desktop), plus one phone (iOS Safari or Android Chrome).
+
+---
+
+## 1. Signed out
+
+| #    | Do this                                                                                  | Expect                                                                                                                                   |
+| ---- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 1.1  | Open the site root (`/`).                                                                | You land on `/demo` (the public publication).                                                                                            |
+| 1.2  | Click a town, then a board.                                                              | Each page lists its boards or meetings. A board with no published meetings shows "0 meetings", not an error.                             |
+| 1.3  | Open a YouTube meeting.                                                                  | The video player, summary and agenda items show. "Watch the full meeting on YouTube" opens the video on YouTube.                         |
+| 1.4  | Click an agenda item's play button.                                                      | The player jumps to that item's start time and plays. Try a second item: it jumps again without reloading the page.                      |
+| 1.5  | Open a Town Hall Streams meeting (Thomaston, Union or Searsport), once one is published. | The video plays from the start. "Watch the full meeting" opens the meeting on townhallstreams.com.                                       |
+| 1.6  | On the THS meeting, click two agenda items' play buttons.                                | The video seeks to each start time and plays. Check this in **Safari** too (it uses Safari's own HLS player).                            |
+| 1.7  | Search for a common word (e.g. "budget").                                                | Results list agenda items with town, board and date. Clicking one opens the meeting scrolled to that item, and the player is cued to it. |
+| 1.8  | Search for nonsense (e.g. "zzqxv").                                                      | **Known gap:** today this returns up to 20 unrelated results instead of "No agenda items matched" (see Known gaps). Note it and move on. |
+| 1.9  | Submit an empty search.                                                                  | The search page with no results and no error.                                                                                            |
+| 1.10 | Open `/demo/admin/members`.                                                              | You're sent to the login page.                                                                                                           |
+
+## 2. Signing in
+
+Use an email that has an account, plus one that doesn't.
+
+| #   | Do this                                             | Expect                                                                                |
+| --- | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 2.1 | On `/login`, enter an email **without** an account. | No account is created and no sign-in email arrives. Note what the page says.          |
+| 2.2 | Enter an email **with** an account.                 | A "check your email" message. The email arrives within a minute.                      |
+| 2.3 | Click the link in the email.                        | You're signed in and land on your publication (or `/demo` if you have no membership). |
+| 2.4 | Click the same email link a second time.            | It fails cleanly with a "sign in again" path, not a crash.                            |
+| 2.5 | Sign out (from `/`).                                | You're back on the login page. Reader pages still work signed out.                    |
+
+## 3. Signed in
+
+| #   | Do this                                                    | Expect                                                                             |
+| --- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 3.1 | Signed in as a user **with no membership**, open `/`.      | You land on `/demo` and see the same content as a signed-out visitor (ADR 0027).   |
+| 3.2 | Signed in as a member, browse your publication and search. | Same as section 1. Nothing from a private publication you don't belong to appears. |
+
+## 4. Admin (needs an admin account)
+
+| #   | Do this                                                   | Expect                                                                                                       |
+| --- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 4.1 | Open `/demo/admin/members`.                               | The invite form and the pending-invitations list.                                                            |
+| 4.2 | Invite a test email you control.                          | It appears in the pending list. The invite email arrives, and accepting it signs you in with the right role. |
+| 4.3 | Invite the same email again.                              | A clear "already invited" message, with no second invitation.                                                |
+| 4.4 | Signed in as a **non-admin**, open `/demo/admin/members`. | A 404 page.                                                                                                  |
+
+## 5. Phone and keyboard
+
+| #   | Do this                                       | Expect                                                                                          |
+| --- | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| 5.1 | On a phone, open a meeting page.              | The player fits the screen, text is readable without zooming, and play buttons are easy to tap. |
+| 5.2 | On a phone, play a THS meeting.               | It plays inline, not only in full screen.                                                       |
+| 5.3 | On desktop, press Tab through a meeting page. | You can reach the play buttons and search with the keyboard, and focus is visible.              |
+
+## Covered by automated tests, not this list
+
+- **Video fallback panels.** The YouTube error panel (codes 100, 101, 150 and 153) and the THS "no longer available" panel are covered by `apps/web` tests (`hls-player.test.tsx`, `hls-error.test.ts` and the YouTube embed tests). They're hard to trigger by hand.
+- **Tenant isolation and data exposure.** These run in CI on every PR (`packages/db/src/tenant-isolation.test.ts`), and `pnpm smoke` checks them against production.
+- **The pipeline, from pending to published.** Covered in CI by `apps/worker/src/pipeline/e2e.test.ts`, with vendors faked. The `asr-webhook` Edge Function itself is not covered.
+
+## Known gaps (2026-12-11)
+
+- **Sign-in is hard to find.** Reader pages have no sign-in link and don't show whether you're signed in, and sign-out is only on `/`. This is planned as a short item after B7.
+- **No THS meeting is published yet.** The cron is paused until there's a buyer, so steps 1.5, 1.6 and 5.2 wait until then.
+- **Nonsense searches return unrelated results.** The semantic arm of `search_segments` always returns the nearest embeddings, with no similarity cut-off, so a query that matches nothing still gets 20 results. The page's "No agenda items matched" state is effectively unreachable. Logged for the full-app audit.
+- **Supabase still accepts direct sign-ups.** The login form refuses unknown emails, but Supabase's own sign-up endpoint is still open. Turning it off is planned with the login work.
+
+## Runs
+
+| Date | Who | Browsers / devices | Result | Notes |
+| ---- | --- | ------------------ | ------ | ----- |
+|      |     |                    |        |       |

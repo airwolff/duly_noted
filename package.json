@@ -14,7 +14,8 @@
     "lint": "pnpm -r lint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepare": "husky"
+    "prepare": "husky",
+    "smoke": "tsx scripts/smoke-prod.ts"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.0.0",
