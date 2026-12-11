@@ -138,6 +138,11 @@ dashboard setting "Allow new users to sign up" off (Andy, dashboard). `signup-di
 pins that public sign-up and create-on-OTP fail while `inviteUserByEmail` and `createUser` still
 work.
 
+**Follow-up, same day (#45, then the password PR):** the login page says accounts are by invitation;
+`docs/workflows/add-admin.md` covers the first admin. Andy then chose password sign-in, with the email
+link kept as the fallback (ADR 0028): `/login` uses a password, `/account/password` sets one, and
+invite links now sign people in through `AuthHashHandler`. Dashboard: minimum password length 10.
+
 ## 6. Full-app `/code-audit` — the gate on "done"
 
 Runs **last**, against the finished system. **Scope: the full app** (user decision, 2026-12-10):

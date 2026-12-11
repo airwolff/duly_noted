@@ -53,9 +53,11 @@ Check **Authentication** → **Users** for the email.
 
 ## 3. They sign in
 
-They go to `/login`, enter their email and click the magic link. (If the
-dashboard's invite email link doesn't sign them in, `/login` always works:
-the account exists now.) The reader header shows **Admin**.
+If they got an invite email, clicking it signs them in and opens "Set your
+password". Otherwise (an existing user, or the invite link didn't work) they
+go to `/login`, click **Email me a sign-in link**, and set a password on the
+page the link opens. After that they sign in with email and password. The
+reader header shows **Admin**.
 
 ## 4. Check
 

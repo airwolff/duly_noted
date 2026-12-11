@@ -57,7 +57,7 @@ Edge Functions in `supabase/functions/` run on Deno and have their own dependenc
 - Worker: plain Node/TS service on Render Background Worker (Starter, $7/mo). Custom Dockerfile because yt-dlp + ffmpeg are required.
 - Cron: plain Node/TS service on Render Cron Job. Same package layout as `apps/worker`, separate entrypoint, separate deploy.
 - DB / Auth / Storage: Supabase Pro. Postgres with RLS on every exposed table. pgvector for the search semantic arm (Slice 6).
-- Auth: Supabase magic link. No passwords, no OAuth at v1. Session middleware in `apps/web` validates the Supabase session cookie on every request.
+- Auth: Supabase email + password, with the email (magic) link as the fallback (ADR 0028). Invite-only: sign-ups are closed. No OAuth at v1. Session middleware in `apps/web` validates the Supabase session cookie on every request.
 - ASR vendor: AssemblyAI. Async + webhook callback to a Supabase Edge Function.
 - LLM vendor: Anthropic Claude (Opus 4.7 for segmentation and summarization). Called from `apps/worker`.
 - Embedding vendor: OpenAI `text-embedding-3-small` (1536 dims, native). Called from `apps/worker` for index time and from `supabase/functions/search` for query time.

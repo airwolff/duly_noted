@@ -1,4 +1,4 @@
-# Handoff — `feat/login-minimal` — 2026-12-11
+# Handoff — `feat/password-login` — 2026-12-11
 
 Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
 `docs/spikes/ths-build-prompt.md` (the task brief), ADR
@@ -31,9 +31,12 @@ ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-a
   - signed-in users see public publications (done, #42)
   - login UX is a short item after B7 and before the audit (scope to confirm at pickup)
 
-**Single next action:** once the login PR (sprint item 5a) is merged and Andy has turned off "Allow
-new users to sign up" in the Supabase dashboard, run the full-app `/code-audit` (sprint item 6), with
-the B7 carry-overs listed in `docs/sprint.md`.
+**Single next action:** after the password-login PR (ADR 0028) merges, Andy needs to:
+
+- set Supabase Auth's minimum password length to 10, and confirm sign-ups are off
+- run QA checklist section 2, including 2.7 (the invite link)
+
+Then run the full-app `/code-audit` (sprint item 6), with the B7 carry-overs in `docs/sprint.md`.
 
 **Gotchas learned this session:**
 
