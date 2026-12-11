@@ -35,7 +35,10 @@ enabled = true
 site_url = "http://localhost:3000"
 additional_redirect_urls = ["http://localhost:3000/auth/callback"]
 jwt_expiry = 3600
-enable_signup = true
+# Accounts are created only by admin invite (invite-user Edge Function) or
+# admin.createUser. Mirrors cloud's "Allow new users to sign up" = off
+# (sprint item 5a); signup-disabled.test.ts checks both directions.
+enable_signup = false
 
 [auth.email]
 enable_signup = true

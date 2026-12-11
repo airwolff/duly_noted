@@ -2,6 +2,8 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getSupabaseServerClient } from '@/lib/supabase-server.js';
 import { resolvePublication } from '@/lib/resolvers.js';
+import { getViewer } from '@/lib/viewer.js';
+import { AccountLinks } from '@/components/account-links.js';
 
 export const runtime = 'edge';
 
@@ -18,6 +20,7 @@ export default async function PublicationLayout({
   // needs the name for the masthead, so a miss here just renders it bare.
   const publication = await resolvePublication(supabase, pubSlug);
   const home = `/${pubSlug}`;
+  const viewer = await getViewer(supabase, publication?.id ?? null);
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -33,15 +36,18 @@ export default async function PublicationLayout({
               </span>
             )}
           </Link>
-          <form action={`${home}/search`} method="GET" role="search" className="w-full sm:w-64">
-            <input
-              type="search"
-              name="q"
-              placeholder="Search meetings…"
-              aria-label="Search meetings"
-              className="w-full rounded-md border border-stone-300 bg-stone-50 px-3 py-1.5 text-sm placeholder:text-stone-400 focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-700"
-            />
-          </form>
+          <div className="flex w-full flex-wrap items-center gap-4 sm:w-auto">
+            <AccountLinks viewer={viewer} home={home} />
+            <form action={`${home}/search`} method="GET" role="search" className="w-full sm:w-64">
+              <input
+                type="search"
+                name="q"
+                placeholder="Search meetings…"
+                aria-label="Search meetings"
+                className="w-full rounded-md border border-stone-300 bg-stone-50 px-3 py-1.5 text-sm placeholder:text-stone-400 focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-700"
+              />
+            </form>
+          </div>
         </div>
       </header>
       <div className="flex-1">{children}</div>

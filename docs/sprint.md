@@ -129,13 +129,14 @@ NI-020 turned out never to have been registered, so only NI-009 needs a status c
   reachable through PostgREST)
 - search isn't scoped to the URL's publication (ADR 0027)
 
-## 5a. Login UX — short item, decided 2026-12-11
+## 5a. ~~Login UX~~ — minimal version, 2026-12-11
 
-Reader pages have no sign-in link and no signed-in indicator, sign-out is only on `/`, and the
-admin invite page is reachable only by URL. Supabase `disable_signup` is false, though the login
-form uses `shouldCreateUser: false`. Scope (a minimal admin link plus sign-out, or a header on every
-page) is to be confirmed with Andy at pickup. It runs before the audit, so the audit sees the
-finished version.
+Andy chose the minimal scope: reader pages show "Sign out" to signed-in users and "Admin" to
+admins of that publication; signed-out readers see no account links (sign-in stays at `/login`).
+Sign-ups are off: `supabase/config.toml` `[auth] enable_signup = false` locally, and the cloud
+dashboard setting "Allow new users to sign up" off (Andy, dashboard). `signup-disabled.test.ts`
+pins that public sign-up and create-on-OTP fail while `inviteUserByEmail` and `createUser` still
+work.
 
 ## 6. Full-app `/code-audit` — the gate on "done"
 

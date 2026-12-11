@@ -39,26 +39,26 @@ and **Safari** (desktop), plus one phone (iOS Safari or Android Chrome).
 
 Use an email that has an account, plus one that doesn't.
 
-| #   | Do this                                             | Expect                                                                                |
-| --- | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| 2.1 | On `/login`, enter an email **without** an account. | No account is created and no sign-in email arrives. Note what the page says.          |
-| 2.2 | Enter an email **with** an account.                 | A "check your email" message. The email arrives within a minute.                      |
-| 2.3 | Click the link in the email.                        | You're signed in and land on your publication (or `/demo` if you have no membership). |
-| 2.4 | Click the same email link a second time.            | It fails cleanly with a "sign in again" path, not a crash.                            |
-| 2.5 | Sign out (from `/`).                                | You're back on the login page. Reader pages still work signed out.                    |
+| #   | Do this                                             | Expect                                                                                                    |
+| --- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 2.1 | On `/login`, enter an email **without** an account. | No account is created and no sign-in email arrives. Note what the page says.                              |
+| 2.2 | Enter an email **with** an account.                 | A "check your email" message. The email arrives within a minute.                                          |
+| 2.3 | Click the link in the email.                        | You're signed in and land on your publication (or `/demo` if you have no membership).                     |
+| 2.4 | Click the same email link a second time.            | It fails cleanly with a "sign in again" path, not a crash.                                                |
+| 2.5 | Click "Sign out" in the header of any reader page.  | You're back on the login page. Reader pages still work signed out, and the header shows no account links. |
 
 ## 3. Signed in
 
-| #   | Do this                                                    | Expect                                                                             |
-| --- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| 3.1 | Signed in as a user **with no membership**, open `/`.      | You land on `/demo` and see the same content as a signed-out visitor (ADR 0027).   |
-| 3.2 | Signed in as a member, browse your publication and search. | Same as section 1. Nothing from a private publication you don't belong to appears. |
+| #   | Do this                                                    | Expect                                                                                                                                        |
+| --- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3.1 | Signed in as a user **with no membership**, open `/`.      | You land on `/demo` and see the same content as a signed-out visitor (ADR 0027).                                                              |
+| 3.2 | Signed in as a member, browse your publication and search. | Same as section 1. The header shows "Sign out" (and "Admin" only for admins). Nothing from a private publication you don't belong to appears. |
 
 ## 4. Admin (needs an admin account)
 
 | #   | Do this                                                   | Expect                                                                                                       |
 | --- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 4.1 | Open `/demo/admin/members`.                               | The invite form and the pending-invitations list.                                                            |
+| 4.1 | From any reader page, click "Admin" in the header.        | The members page, with the invite form and the pending-invitations list.                                     |
 | 4.2 | Invite a test email you control.                          | It appears in the pending list. The invite email arrives, and accepting it signs you in with the right role. |
 | 4.3 | Invite the same email again.                              | A clear "already invited" message, with no second invitation.                                                |
 | 4.4 | Signed in as a **non-admin**, open `/demo/admin/members`. | A 404 page.                                                                                                  |
@@ -79,10 +79,10 @@ Use an email that has an account, plus one that doesn't.
 
 ## Known gaps (2026-12-11)
 
-- **Sign-in is hard to find.** Reader pages have no sign-in link and don't show whether you're signed in, and sign-out is only on `/`. This is planned as a short item after B7.
+- **No sign-in link on reader pages.** Signed-out readers reach sign-in only at `/login` (by design: the minimal login item, 2026-12-11, added "Sign out" and "Admin" for signed-in users only).
 - **No THS meeting is published yet.** The cron is paused until there's a buyer, so steps 1.5, 1.6 and 5.2 wait until then.
 - **Nonsense searches return unrelated results.** The semantic arm of `search_segments` always returns the nearest embeddings, with no similarity cut-off, so a query that matches nothing still gets 20 results. The page's "No agenda items matched" state is effectively unreachable. Logged for the full-app audit.
-- **Supabase still accepts direct sign-ups.** The login form refuses unknown emails, but Supabase's own sign-up endpoint is still open. Turning it off is planned with the login work.
+- **Sign-ups are off locally and in CI** (`signup-disabled.test.ts`). Production depends on the dashboard setting "Allow new users to sign up" being off; `pnpm smoke` doesn't check it.
 
 ## Runs
 
