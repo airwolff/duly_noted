@@ -12,14 +12,18 @@
 // `supabase secrets set` per the Dashlane manual-sync workflow
 // (CLAUDE.md §6).
 
-// @deno-types="npm:zod@3.23.8"
-import { z } from 'https://esm.sh/zod@3.23.8';
+import { z } from 'zod';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.105.3';
+// Shared with apps/worker (B9, closes NI-009). The relative path reaches
+// outside supabase/functions, so the deploy step uses --use-api, which
+// bundles out-of-tree files; `zod` resolves through ./deno.json.
+import {
+  EMBEDDING_MODEL,
+  openaiEmbeddingResponseSchema,
+} from '../../../packages/shared/src/embedding/index.ts';
 
 const DEFAULT_MATCH_COUNT = 20;
 const MAX_MATCH_COUNT = 50;
-const EMBEDDING_MODEL = 'text-embedding-3-small';
-const EMBEDDING_DIMENSIONS = 1536;
 
 function requireEnv(name: string): string {
   const value = Deno.env.get(name);
@@ -39,20 +43,6 @@ const requestSchema = z.object({
   query: z.string().min(1).max(500),
   match_count: z.number().int().positive().max(MAX_MATCH_COUNT).optional(),
 });
-
-const openaiEmbeddingResponseSchema = z
-  .object({
-    data: z
-      .array(
-        z
-          .object({
-            embedding: z.array(z.number()).length(EMBEDDING_DIMENSIONS),
-          })
-          .passthrough(),
-      )
-      .length(1),
-  })
-  .passthrough();
 
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {

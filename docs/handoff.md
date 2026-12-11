@@ -1,4 +1,4 @@
-# Handoff — `chore/ths-contract` — 2026-12-10
+# Handoff — `refactor/b9-edge-shared-embedding` — 2026-12-11
 
 Read `CLAUDE.md` and `SPEC.md` first, then this file. For the Town Hall Streams work, also read
 `docs/spikes/ths-build-prompt.md` (the task brief), ADR
@@ -11,39 +11,61 @@ ordering to v1-done (refreshed 2026-12-10): THS, then B9, then B7, then a full-a
 
 ## ▶ Resume here
 
-**Town Hall Streams (THS) ingestion for Thomaston, Union and Searsport is built, merged and
-seeded. Only the contract PR is open, and THS stays dormant until the user resumes the cron.**
+**B9 (the search Edge Function imports `packages/shared/src/embedding/`) is open as a PR. THS is
+finished but paused: the cron is suspended until a buyer is interested.**
 
-- **Merged 2026-12-10:**
-  - #32 (`a39d92a`), schema
-  - #33 (`c5d61cb`), worker
-  - #34 (`58b453f`), cron
-  - #35 (`27d04a3`), reader
-- **Seed run by the user, 2026-12-10** (confirmed by read-only query): `select-board` boards for
-  Thomaston 141, Union 140 and Searsport 175, all with `ingest_since_days = 30`,
-  `auto_promote = true` and `min_duration_seconds = 600`.
-- **Worker:** running. The live Render build is `27d04a3` (Deploy live 2026-12-10 2:29 PM). Its
-  logs show `no work` ticks with no errors, so `claim_pending_meeting_v2` works against cloud.
-- **PR5 (contract) is open on `chore/ths-contract`.** It's the migration
-  `20261210200000_ths_source_contract.sql` (`drop function if exists
-public.claim_pending_meeting()`), the type removal, and doc updates.
+- **THS is fully merged:**
+  - #32 to #35
+  - #36 (`1c13f2b`), the contract migration: `claim_pending_meeting()` dropped, Migrate green
+  - The seed is in cloud (boards 141, 140 and 175, 30 days, auto_promote on).
+- **The cron build was broken from Aug 12 to Dec 10, and #37 (`9570e3a`) fixed it.**
+  - `corepack enable` hit EROFS on Render's Node 24.24 image, so every cron deploy failed and
+    the cron kept running the August build `c7a1ac8`.
+  - That old build ran once on 2026-12-10 at 19:53 UTC and misfiled 54 YouTube rows onto the
+    Select Board boards. They were deleted with the user's OK at 20:48 UTC. All were
+    `discovered`, and nothing was spent.
+  - The cron is now live on `1c13f2b` and **suspended by the user** (2026-12-10, before its
+    21:00 run). The user wants no transcription spend until a buyer is interested. When the
+    cron resumes, its first run inserts the 5 THS meetings and they process at once (about
+    $7), if the date is still before about Jan 8. After that, the 30-day window drops them.
+    YouTube rows land `discovered` only.
+- **Migrate race (B12 evidence):** #37 and #36 were merged 3 s apart, and #37's Migrate run
+  failed with "Remote migration versions not found … repair --status reverted 20261210200000".
+  - It was harmless: #36's run applied the migration.
+  - **Never run that repair command.**
+  - Merge migration PRs one at a time. A `concurrency:` group on the Migrate workflow would fix
+    this; it was proposed but not done.
+- **Worker:** running on Render and idle (nothing `pending`).
 
-**Single next action:** ask the user about PR5. After it merges, check that Migrate is green and
-that the worker logs stay clean. Then THS is done, and the sprint moves to **B9**.
+**B9 (this branch).**
 
-**To turn THS on:** the user resumes the cron on Render. The first run should insert 5 meetings
-(Thomaston 78151, Union 77988 and 77324, Searsport 77070 and 77069) and auto-promote them. The
-worker then processes them for about $7. After that, check one on duly-noted.pages.dev: it
-plays, agenda buttons seek, and "Watch the full meeting" goes to THS.
+- **What changed:**
+  - `supabase/functions/search` imports `EMBEDDING_MODEL` and `openaiEmbeddingResponseSchema` from
+    `packages/shared/src/embedding/index.ts` by relative path. `zod` is mapped in `search/deno.json`.
+  - Shared embedding files use `.ts` relative imports. `rewriteRelativeImportExtensions` in
+    `tsconfig.base.json` emits `.js`.
+  - The deploy step for search uses `--use-api`. The Docker bundler doesn't upload out-of-tree
+    files.
+- **Verified locally:**
+  - `deno check` passes.
+  - A Deno smoke run validates and rejects correctly.
+  - The `--use-api` CLI, run with a fake token, listed all four shared files plus `deno.json` for
+    upload.
+- **Not yet verified:** the real CI deploy, and a search round trip against cloud after merge.
 
-**Cron is suspended on purpose** (the user, 2026-12-10). It is not broken. PR3 is verified by
-tests and a live dry run with a stubbed database; real inserts start only when the user resumes
-the cron.
+**Single next action:**
 
-**Pipeline:** the worker is running again (resumed by the user on 2026-12-10). No row is
-`pending`, so it only polls idle. The cron is still suspended, so **running the seed alone
-inserts nothing**. THS meetings are discovered, and money starts being spent (about $7 for the
-first five), only once the user resumes the cron.
+1. After the user merges B9, check that Deploy Edge Functions is green.
+2. Run one search round trip against cloud: POST `functions/v1/search` with the anon key and a
+   query such as "budget", expecting 200 with results.
+3. On success, ask the user how NI-009 should be marked Resolved. `_known-non-issues.md` is
+   hook-protected against Edit/Write.
+4. Note that **NI-020 was never written to the registry**. It exists only in
+   `docs/audits/2026-05-11-slice-6-hybrid-search-fix-brief.md`, so there's nothing to close.
+5. Then move to B7.
+
+**On deploy failure:** the old search function stays deployed, because a failed deploy doesn't
+replace it. Revert the PR.
 
 **Browser check (PR4, 2026-12-10):** a scratch page ran the hls.js light build in Chrome
 against the real Union 2026-11-17 stream.

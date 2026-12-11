@@ -39,7 +39,12 @@ duly-noted/
 
 Shared code rule: if a type or helper is touched by more than one app, it lives in `packages/db` (if it touches the database) or `packages/shared` (otherwise). Do not import across apps. Do not import from one app into another's tests.
 
-Edge Functions in `supabase/functions/` run on Deno and have their own dependency surface. They may import from `packages/shared` only if the import is Deno-compatible (no Node-only built-ins). Generated DB types from `packages/db` are safe to consume.
+Edge Functions in `supabase/functions/` run on Deno and have their own dependency surface. They may import from `packages/shared` only if the import is Deno-compatible (no Node-only built-ins). Generated DB types from `packages/db` are safe to consume. The working pattern is `supabase/functions/search` importing `packages/shared/src/embedding/` (B9):
+
+- **Import by relative path.** The function imports the module by relative path with its `.ts` extension.
+- **Use `.ts` extensions inside the module.** Deno does not map `.js` to `.ts`. `rewriteRelativeImportExtensions` in `tsconfig.base.json` turns them back into `.js` in `dist`.
+- **Map bare specifiers in the function's `deno.json`.** For example, `zod` maps to `npm:zod@<version>`.
+- **Deploy with `--use-api`.** It uploads files from outside `supabase/functions`; the Docker bundler does not.
 
 ---
 
