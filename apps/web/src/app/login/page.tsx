@@ -45,6 +45,9 @@ function LoginForm() {
   return (
     <main className="mx-auto max-w-md p-8">
       <h1 className="text-2xl font-semibold">Sign in</h1>
+      <p className="mt-2 text-sm text-slate-600">
+        Accounts are by invitation. Meetings are free to browse without signing in.
+      </p>
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <label className="block">
           <span className="block text-sm font-medium">Email</span>
