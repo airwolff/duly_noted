@@ -1,86 +1,128 @@
 'use client';
-// client: interactive form, calls supabase.auth.signInWithOtp from browser
+// client: interactive form, calls supabase.auth sign-in methods from the browser
 
 import { Suspense, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { createBrowserClient } from '@duly-noted/db';
 import { sanitizeRedirectTo } from '@/lib/redirect-to.js';
+import { getSupabaseBrowserClient } from '@/lib/supabase-browser.js';
+import { linkErrorMessage, loginErrorMessage } from '@/lib/auth-messages.js';
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '';
+type Status = 'idle' | 'working' | 'link-sent' | 'error';
 
 function LoginForm() {
   const searchParams = useSearchParams();
   const redirectTo = sanitizeRedirectTo(searchParams.get('redirectTo'));
+  const linkError = linkErrorMessage(searchParams.get('error'));
   const [email, setEmail] = useState('');
-  const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [password, setPassword] = useState('');
+  const [status, setStatus] = useState<Status>('idle');
   const [errorMessage, setErrorMessage] = useState('');
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function signInWithPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setStatus('sending');
-    setErrorMessage('');
-
-    const supabase = createBrowserClient({
-      supabaseUrl: SUPABASE_URL,
-      supabaseAnonKey: SUPABASE_ANON_KEY,
-    });
-    const callbackUrl =
-      typeof window !== 'undefined'
-        ? `${window.location.origin}/auth/callback?redirectTo=${encodeURIComponent(redirectTo)}`
-        : undefined;
-    const { error } = await supabase.auth.signInWithOtp({
+    setStatus('working');
+    const { error } = await getSupabaseBrowserClient().auth.signInWithPassword({
       email,
-      options: { emailRedirectTo: callbackUrl, shouldCreateUser: false },
+      password,
     });
-
     if (error) {
       setStatus('error');
-      setErrorMessage(error.message);
+      setErrorMessage(loginErrorMessage(error.message));
       return;
     }
-    setStatus('sent');
+    // A full navigation, so server components render with the new cookie.
+    window.location.assign(redirectTo);
   }
+
+  // Forgot password, or never set one: sign in by email, then land on the
+  // set-password page, which links back to where they were going.
+  async function emailSignInLink() {
+    if (!email) {
+      setStatus('error');
+      setErrorMessage('Enter your email first.');
+      return;
+    }
+    setStatus('working');
+    const next = `/account/password?next=${encodeURIComponent(redirectTo)}`;
+    const { error } = await getSupabaseBrowserClient().auth.signInWithOtp({
+      email,
+      options: {
+        emailRedirectTo: `${window.location.origin}/auth/callback?redirectTo=${encodeURIComponent(next)}`,
+        shouldCreateUser: false,
+      },
+    });
+    if (error) {
+      setStatus('error');
+      setErrorMessage(loginErrorMessage(error.message));
+      return;
+    }
+    setStatus('link-sent');
+  }
+
+  const working = status === 'working';
+  const inputClass = 'mt-1 block w-full rounded border border-slate-300 px-3 py-2';
 
   return (
     <main className="mx-auto max-w-md p-8">
       <h1 className="text-2xl font-semibold">Sign in</h1>
       <p className="mt-2 text-sm text-slate-600">
-        There's no password: enter your email and we'll send you a link that signs you in. Accounts
-        are by invitation. Meetings are free to browse without signing in.
+        Accounts are by invitation. Meetings are free to browse without signing in.
       </p>
-      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+      {linkError && status === 'idle' && <p className="mt-4 text-red-700">{linkError}</p>}
+      <form onSubmit={signInWithPassword} className="mt-6 space-y-4">
         <label className="block">
           <span className="block text-sm font-medium">Email</span>
           <input
             type="email"
+            autoComplete="email"
             required
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            disabled={status === 'sending'}
-            className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
+            disabled={working}
+            className={inputClass}
+          />
+        </label>
+        <label className="block">
+          <span className="block text-sm font-medium">Password</span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            disabled={working}
+            className={inputClass}
           />
         </label>
         <button
           type="submit"
-          disabled={status === 'sending'}
+          disabled={working}
           className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50"
         >
-          {status === 'sending' ? 'Sending…' : 'Email me a sign-in link'}
+          {working ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-      {status === 'sent' && (
-        <p className="mt-4">
-          Check your email and click the link to sign in. It can take a minute to arrive.
-        </p>
-      )}
-      {status === 'error' && (
-        <p className="mt-4 text-red-700">
-          {/^signups? not allowed/i.test(errorMessage)
-            ? 'This email is not recognized. Please contact your publication administrator to request access.'
-            : `Could not send link: ${errorMessage}`}
-        </p>
-      )}
+      {status === 'error' && <p className="mt-4 text-red-700">{errorMessage}</p>}
+      <div className="mt-8 border-t border-slate-200 pt-6 text-sm text-slate-600">
+        {status === 'link-sent' ? (
+          <p>
+            Check your email and click the link to sign in. It can take a minute to arrive. You can
+            set a new password after.
+          </p>
+        ) : (
+          <p>
+            Forgot your password, or haven&apos;t set one yet?{' '}
+            <button
+              type="button"
+              onClick={() => void emailSignInLink()}
+              disabled={working}
+              className="text-blue-700 underline-offset-2 hover:underline disabled:opacity-50"
+            >
+              Email me a sign-in link
+            </button>
+          </p>
+        )}
+      </div>
     </main>
   );
 }

@@ -5,7 +5,7 @@
 Four surfaces:
 
 - **Cloudflare Pages** — Next.js (App Router) web app at `dulynoted.report`. Stateless. Reader UI and admin UI. No webhook receivers, no long-running compute.
-- **Supabase Pro** — Postgres (data, RLS, pgvector), Auth (magic link), Storage (audio + transcript artifacts), and Edge Functions (Deno runtime) for vendor webhook receivers and user-facing API endpoints (e.g. search).
+- **Supabase Pro** — Postgres (data, RLS, pgvector), Auth (email + password, magic-link fallback; ADR 0028), Storage (audio + transcript artifacts), and Edge Functions (Deno runtime) for vendor webhook receivers and user-facing API endpoints (e.g. search).
 - **Render** — `apps/worker` Background Worker (Starter, $7/mo) running the ingestion and pipeline state machine; `apps/worker-cron` Cron Job ($1/mo) discovering new YouTube uploads and new Town Hall Streams archive rows hourly (ADR 0026).
 - **AssemblyAI** — managed ASR vendor, Universal-3 Pro tier. Receives signed Supabase Storage URLs; calls back to a Supabase Edge Function on completion.
 - **OpenAI** — embedding-model vendor (`text-embedding-3-small`, 1536 dims). Called from `apps/worker` for index-time embedding generation; called from `supabase/functions/search` for query-time embedding generation. Not called from the web app.
@@ -826,7 +826,7 @@ grant execute on function public.claim_pending_meeting_v2() to service_role;
 
 # Stage 7 — auth subset (as built)
 
-Magic-link only. No passwords, no OAuth at v1.
+Email + password, with the magic link as the fallback for a forgotten or never-set password (ADR 0028, 2026-12-11; previously magic-link only). No OAuth at v1.
 
 **Supabase Auth → URL Configuration.**
 
@@ -847,7 +847,9 @@ Magic-link only. No passwords, no OAuth at v1.
 
 The service-role key, the ASR vendor key, the embedding vendor key (`OPENAI_API_KEY`), and the webhook secret never reach Cloudflare. Webhook receivers run on Supabase Edge Functions (Stage 2); the search query-embedding surface runs on Supabase Edge Functions (Stage 9). Cloudflare Pages env is publishable-keys-only.
 
-**Flow.** `apps/web/src/app/login/page.tsx` calls `signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: window.location.origin + '/auth/callback' } })`. Closed signup: only emails that already have an `auth.users` row (created by `inviteUserByEmail` at invitation time) can request a magic link. Random emails entered at the login form receive a generic auth error; the form copy directs unrecognized users to contact their administrator. The user clicks the email, lands at `/auth/callback?code=…`, the route handler exchanges the code for a session via `exchangeCodeForSession`, and the Supabase cookie is written by the SSR helpers. `apps/web/middleware.ts` refreshes the session cookie on every non-asset request and additionally calls `resolve_pending_invitations()` on session establishment to resolve any open invitations whose `auth.users` row pre-existed the invitation (rare; see Slice 7 schema deltas). `POST /auth/signout` clears the cookie.
+**Flow (since ADR 0028).** `/login` signs in with `signInWithPassword`. Its "Email me a sign-in link" fallback is the magic-link flow below, redirecting through `/auth/callback` to `/account/password`, where a signed-in user sets a password with `updateUser` (minimum 10 characters, set in Supabase Auth and in the form). Invite emails land on the Site URL with the session in the URL fragment (implicit flow, because `inviteUserByEmail` is admin-initiated). `AuthHashHandler` in the root layout sets the session in the browser and sends invite and recovery links to `/account/password`.
+
+**Magic-link flow.** `apps/web/src/app/login/page.tsx` calls `signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: window.location.origin + '/auth/callback' } })`. Closed signup: only emails that already have an `auth.users` row (created by `inviteUserByEmail` at invitation time) can request a magic link. Random emails entered at the login form receive a generic auth error; the form copy directs unrecognized users to contact their administrator. The user clicks the email, lands at `/auth/callback?code=…`, the route handler exchanges the code for a session via `exchangeCodeForSession`, and the Supabase cookie is written by the SSR helpers. `apps/web/middleware.ts` refreshes the session cookie on every non-asset request and additionally calls `resolve_pending_invitations()` on session establishment to resolve any open invitations whose `auth.users` row pre-existed the invitation (rare; see Slice 7 schema deltas). `POST /auth/signout` clears the cookie.
 
 **Public read, per publication (ADR 0024).** `publications.public_read boolean not null default false` opts a single publication into anonymous reading. Anon SELECT policies on `publications`, `towns`, `boards`, `meetings`, and `segments` mirror the membership-scoped authenticated policies with the membership subquery replaced by the flag; meetings keep the `status = 'published'` gate. `search_segments` is granted to `anon` and, being SECURITY INVOKER, scopes its results through the same policies. Since ADR 0027 (2026-12-11) the four public-read policies apply to `authenticated` as well, so a signed-in non-member sees a public publication exactly as a signed-out visitor does; members' access is unchanged.
 
@@ -912,8 +914,9 @@ There is no public signup surface. The Stage 8 "Authenticated user with no membe
 **URL structure.** Tenant-explicit from day one. The publication slug appears in every reader URL even though one publication is configured at v1, so existing URLs do not need to rewrite when a second tenant ships.
 
 ```
-/login                                                              magic-link entry
+/login                                                              password sign-in + magic-link fallback
 /auth/callback                                                      magic-link exchange
+/account/password                                                   set or change password (signed in)
 /                                                                   redirects to the user's publication root
 /{publication.slug}                                                 town list
 /{publication.slug}/{town.slug}                                     board list

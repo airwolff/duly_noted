@@ -39,13 +39,15 @@ and **Safari** (desktop), plus one phone (iOS Safari or Android Chrome).
 
 Use an email that has an account, plus one that doesn't.
 
-| #   | Do this                                             | Expect                                                                                                    |
-| --- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| 2.1 | On `/login`, enter an email **without** an account. | No account is created and no sign-in email arrives. Note what the page says.                              |
-| 2.2 | Enter an email **with** an account.                 | A "check your email" message. The email arrives within a minute.                                          |
-| 2.3 | Click the link in the email.                        | You're signed in and land on your publication (or `/demo` if you have no membership).                     |
-| 2.4 | Click the same email link a second time.            | It fails cleanly with a "sign in again" path, not a crash.                                                |
-| 2.5 | Click "Sign out" in the header of any reader page.  | You're back on the login page. Reader pages still work signed out, and the header shows no account links. |
+| #   | Do this                                                                                                    | Expect                                                                                                                                 |
+| --- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 2.1 | On `/login`, enter an email **without** an account and any password. Then click "Email me a sign-in link". | "That email and password don't match" for the password, and "not recognized" for the link. No account is created and no email arrives. |
+| 2.2 | Enter an email **with** an account and click "Email me a sign-in link".                                    | A "check your email" message. The email arrives within a minute.                                                                       |
+| 2.3 | Click the link in the email. Set a password (10+ characters) on the page it opens.                         | "Set your password" for your email, then "Password saved". "Continue" goes back to where you were.                                     |
+| 2.4 | Sign out, then sign in with the email and the new password. Also try a wrong password.                     | The right password signs you in straight away, with no email. A wrong one says the email and password don't match.                     |
+| 2.5 | Click "Sign out" in the header of any reader page.                                                         | You're back on the login page. Reader pages still work signed out, and the header shows no account links.                              |
+| 2.6 | Click the email link from step 2.2 a second time.                                                          | It fails cleanly with a "link has expired" message on the login page, not a crash.                                                     |
+| 2.7 | Invite a new email from the Admin page and click the link in the invite email.                             | You're signed in and land on "Set your password". (This is the step most likely to break: report what you see.)                        |
 
 ## 3. Signed in
 

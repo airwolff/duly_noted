@@ -39,6 +39,9 @@ jwt_expiry = 3600
 # admin.createUser. Mirrors cloud's "Allow new users to sign up" = off
 # (sprint item 5a); signup-disabled.test.ts checks both directions.
 enable_signup = false
+# Password sign-in (ADR 0028). Mirrors cloud's "Minimum password length";
+# MIN_PASSWORD_LENGTH in apps/web/src/lib/auth-messages.ts must match.
+minimum_password_length = 10
 
 [auth.email]
 enable_signup = true

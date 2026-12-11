@@ -19,6 +19,14 @@ describe('AccountLinks', () => {
     expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
   });
 
+  it('links signed-in users to set their password, returning to the publication', () => {
+    render(<AccountLinks viewer={{ signedIn: true, isAdmin: false }} home="/demo" />);
+    expect(screen.getByRole('link', { name: 'Password' })).toHaveAttribute(
+      'href',
+      '/account/password?next=%2Fdemo',
+    );
+  });
+
   it("links admins to the publication's members page", () => {
     render(<AccountLinks viewer={{ signedIn: true, isAdmin: true }} home="/demo" />);
     expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute(
