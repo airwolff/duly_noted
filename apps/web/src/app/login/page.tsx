@@ -46,7 +46,8 @@ function LoginForm() {
     <main className="mx-auto max-w-md p-8">
       <h1 className="text-2xl font-semibold">Sign in</h1>
       <p className="mt-2 text-sm text-slate-600">
-        Accounts are by invitation. Meetings are free to browse without signing in.
+        There's no password: enter your email and we'll send you a link that signs you in. Accounts
+        are by invitation. Meetings are free to browse without signing in.
       </p>
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <label className="block">
@@ -65,10 +66,14 @@ function LoginForm() {
           disabled={status === 'sending'}
           className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50"
         >
-          {status === 'sending' ? 'Sending…' : 'Send magic link'}
+          {status === 'sending' ? 'Sending…' : 'Email me a sign-in link'}
         </button>
       </form>
-      {status === 'sent' && <p className="mt-4">Check your email for a sign-in link.</p>}
+      {status === 'sent' && (
+        <p className="mt-4">
+          Check your email and click the link to sign in. It can take a minute to arrive.
+        </p>
+      )}
       {status === 'error' && (
         <p className="mt-4 text-red-700">
           {/^signups? not allowed/i.test(errorMessage)
