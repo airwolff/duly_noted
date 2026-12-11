@@ -181,8 +181,10 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
   const ids = (rows: { id: string }[] | null) => (rows ?? []).map((r) => r.id).sort();
   const allTenants = () => [a, b, p];
 
+  // A signed-in member of A reads A through its membership and P through
+  // public_read (ADR 0027), never B, and never an unpublished meeting.
   describe('authenticated member of publication A', () => {
-    it('sees only A among the fixture towns', async () => {
+    it('sees A and the public P among the fixture towns, not B', async () => {
       const rows = await check(
         memberA
           .from('towns')
@@ -192,10 +194,10 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
             allTenants().map((t) => t.townId),
           ),
       );
-      expect(ids(rows)).toEqual([a.townId]);
+      expect(ids(rows)).toEqual([a.townId, p.townId].sort());
     });
 
-    it('sees only A among the fixture boards', async () => {
+    it('sees A and the public P among the fixture boards, not B', async () => {
       const rows = await check(
         memberA
           .from('boards')
@@ -205,22 +207,25 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
             allTenants().map((t) => t.boardId),
           ),
       );
-      expect(ids(rows)).toEqual([a.boardId]);
+      expect(ids(rows)).toEqual([a.boardId, p.boardId].sort());
     });
 
-    it("sees only A's published meeting", async () => {
-      const all = allTenants().flatMap((t) => [t.publishedMeetingId, t.unpublishedMeetingId]);
+    it('sees only the published meetings of A and P', async () => {
+      const all = [
+        ...allTenants().flatMap((t) => [t.publishedMeetingId, t.unpublishedMeetingId]),
+        thsMeetingId,
+      ];
       const rows = await check(memberA.from('meetings').select('id').in('id', all));
-      expect(ids(rows)).toEqual([a.publishedMeetingId]);
+      expect(ids(rows)).toEqual([a.publishedMeetingId, p.publishedMeetingId, thsMeetingId].sort());
     });
 
-    it("sees only the segments of A's published meeting", async () => {
+    it('sees only the segments of published meetings in A and P', async () => {
       const all = allTenants().flatMap((t) => [t.publishedSegmentId, t.unpublishedSegmentId]);
       const rows = await check(memberA.from('segments').select('id').in('id', all));
-      expect(ids(rows)).toEqual([a.publishedSegmentId]);
+      expect(ids(rows)).toEqual([a.publishedSegmentId, p.publishedSegmentId].sort());
     });
 
-    it("search_segments returns only A's published segments", async () => {
+    it('search_segments returns only published segments of A and P', async () => {
       const rows = await check(
         memberA.rpc('search_segments', {
           query_text: TOKEN,
@@ -229,17 +234,20 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
         }),
       );
       const segmentIds = (rows ?? []).map((r) => r.segment_id).sort();
-      expect(segmentIds).toEqual([a.publishedSegmentId]);
+      expect(segmentIds).toEqual([a.publishedSegmentId, p.publishedSegmentId].sort());
     });
 
-    // Current behavior, recorded so a change is deliberate: the public_read
-    // policies (ADR 0024) are granted to anon only. A signed-in user who is
-    // not a member of a public publication sees none of it.
-    it('does not get public_read access to a publication it is not a member of', async () => {
+    it('sees publications it belongs to plus public ones, not private others', async () => {
       const rows = await check(
-        memberA.from('meetings').select('id').eq('id', p.publishedMeetingId),
+        memberA
+          .from('publications')
+          .select('id')
+          .in(
+            'id',
+            allTenants().map((t) => t.publicationId),
+          ),
       );
-      expect(rows).toEqual([]);
+      expect(ids(rows)).toEqual([a.publicationId, p.publicationId].sort());
     });
 
     it('cannot write to reader tables', async () => {
