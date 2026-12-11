@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from './service-client.js';
 import type { Database } from './types.js';
 import { localSupabaseEnv } from './test-env.js';
+import { deletePublications, execSql, lit } from './test-sql.js';
 
 // B7: tenant isolation across the reader tables (towns, boards, meetings,
 // segments) and search_segments, for both reader roles:
@@ -47,7 +48,6 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
   let b: Tenant;
   let p: Tenant;
   let thsMeetingId: string;
-  const youtubeIds: string[] = [];
 
   // Unwraps a query result: throws on an error or on missing data.
   async function check<T>(
@@ -60,30 +60,29 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
   }
 
   async function seedTenant(name: string, publicRead: boolean): Promise<Tenant> {
-    const pub = await check(
-      admin
-        .from('publications')
-        .insert({ slug: `iso-${name}-${stamp}`, name: `Iso ${name}`, public_read: publicRead })
-        .select('id')
-        .single(),
+    // service_role can't insert publications, towns or boards (cloud grants),
+    // so those go through the test-only SQL helper. Meetings and segments use
+    // the service-role client, as the worker and cron do.
+    const pub = { id: crypto.randomUUID() };
+    const town = { id: crypto.randomUUID() };
+    const board = { id: crypto.randomUUID() };
+    await execSql(
+      admin,
+      `insert into public.publications (id, slug, name, public_read)
+       values (${lit(pub.id)}, ${lit(`iso-${name}-${stamp}`)}, ${lit(`Iso ${name}`)}, ${publicRead})`,
     );
-    const town = await check(
-      admin
-        .from('towns')
-        .insert({ publication_id: pub.id, slug: `town-${name}`, name: `Town ${name}` })
-        .select('id')
-        .single(),
+    await execSql(
+      admin,
+      `insert into public.towns (id, publication_id, slug, name)
+       values (${lit(town.id)}, ${lit(pub.id)}, ${lit(`town-${name}`)}, ${lit(`Town ${name}`)})`,
     );
-    const board = await check(
-      admin
-        .from('boards')
-        .insert({ town_id: town.id, slug: `board-${name}`, name: `Board ${name}` })
-        .select('id')
-        .single(),
+    await execSql(
+      admin,
+      `insert into public.boards (id, town_id, slug, name)
+       values (${lit(board.id)}, ${lit(town.id)}, ${lit(`board-${name}`)}, ${lit(`Board ${name}`)})`,
     );
     const meeting = async (status: 'published' | 'review') => {
       const youtubeId = `iso${name}${status}${stamp}`.slice(0, 32);
-      youtubeIds.push(youtubeId);
       const row = await check(
         admin
           .from('meetings')
@@ -160,10 +159,11 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
     });
     if (created.error) throw created.error;
     memberAUserId = created.data.user!.id;
-    const membership = await admin
-      .from('memberships')
-      .insert({ user_id: memberAUserId, publication_id: a.publicationId, role: 'reader' });
-    if (membership.error) throw new Error(membership.error.message);
+    await execSql(
+      admin,
+      `insert into public.memberships (user_id, publication_id, role)
+       values (${lit(memberAUserId)}, ${lit(a.publicationId)}, 'reader')`,
+    );
     memberA = createClient<Database>(url, anonKey, clientOptions);
     const signedIn = await memberA.auth.signInWithPassword({ email, password: PASSWORD });
     if (signedIn.error) throw signedIn.error;
@@ -172,10 +172,10 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
   afterAll(async () => {
     if (!admin) return;
     if (memberAUserId) await admin.auth.admin.deleteUser(memberAUserId);
-    // publications cascade to towns, boards, meetings and segments.
-    for (const t of [a, b, p]) {
-      if (t) await admin.from('publications').delete().eq('id', t.publicationId);
-    }
+    await deletePublications(
+      admin,
+      [a, b, p].filter((t) => t !== undefined).map((t) => t.publicationId),
+    );
   });
 
   const ids = (rows: { id: string }[] | null) => (rows ?? []).map((r) => r.id).sort();

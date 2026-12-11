@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from './service-client.js';
 import type { Database } from './types.js';
 import { localSupabaseEnv } from './test-env.js';
+import { deletePublications, execSql, lit, querySql } from './test-sql.js';
 
 // Slice 7 integration tests: invitations table + auth.users trigger +
 // RPCs. Needs a local Supabase stack; the CI db-tests job
@@ -25,14 +26,7 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
 
   beforeAll(async () => {
     admin = createServiceClient({ supabaseUrl: url!, serviceRoleKey: serviceKey! });
-    const { data: pub, error: pubError } = await admin
-      .from('publications')
-      .insert({ slug: `slice7-${testStamp}-pub`, name: 'Slice 7 test pub' })
-      .select('id')
-      .single();
-    if (pubError) throw pubError;
-    publicationId = pub.id;
-    createdPublicationIds.push(publicationId);
+    publicationId = await createPublication(`slice7-${testStamp}-pub`, 'Slice 7 test pub');
   });
 
   afterAll(async () => {
@@ -40,10 +34,27 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
     for (const id of createdUserIds) {
       await admin.auth.admin.deleteUser(id);
     }
-    for (const id of createdPublicationIds) {
-      await admin.from('publications').delete().eq('id', id);
-    }
+    await deletePublications(admin, createdPublicationIds);
   });
+
+  async function createPublication(slug: string, name: string): Promise<string> {
+    const id = crypto.randomUUID();
+    await execSql(
+      admin,
+      `insert into public.publications (id, slug, name) values (${lit(id)}, ${lit(slug)}, ${lit(name)})`,
+    );
+    createdPublicationIds.push(id);
+    return id;
+  }
+
+  // memberships is not readable by service_role (cloud grants), so trigger
+  // results are read through query_sql_unsafe.
+  function membershipsOf(userId: string) {
+    return querySql<{ publication_id: string; role: string }>(
+      admin,
+      `select publication_id, role from public.memberships where user_id = ${lit(userId)}`,
+    );
+  }
 
   async function createTestUser(email: string) {
     const { data, error } = await admin.auth.admin.createUser({
@@ -66,12 +77,9 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
 
     const userId = await createTestUser(email);
 
-    const { data: membership } = await admin
-      .from('memberships')
-      .select('role, publication_id')
-      .eq('user_id', userId)
-      .maybeSingle();
-    expect(membership).toEqual({ role: 'reader', publication_id: publicationId });
+    expect(await membershipsOf(userId)).toEqual([
+      { role: 'reader', publication_id: publicationId },
+    ]);
 
     const { data: invitation } = await admin
       .from('invitations')
@@ -83,77 +91,59 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
 
   it('expired invitation: signup succeeds but creates no membership', async () => {
     const email = `slice7-${testStamp}-expired@example.test`;
-    await admin.from('invitations').insert({
+    const inv1 = await admin.from('invitations').insert({
       email,
       publication_id: publicationId,
       role: 'reader',
       expires_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
     });
+    if (inv1.error) throw inv1.error;
 
     const userId = await createTestUser(email);
 
-    const { count } = await admin
-      .from('memberships')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId);
-    expect(count).toBe(0);
+    expect(await membershipsOf(userId)).toEqual([]);
   });
 
   it('revoked invitation: signup succeeds but creates no membership', async () => {
     const email = `slice7-${testStamp}-revoked@example.test`;
-    await admin.from('invitations').insert({
+    const inv2 = await admin.from('invitations').insert({
       email,
       publication_id: publicationId,
       role: 'reader',
       revoked_at: new Date().toISOString(),
     });
+    if (inv2.error) throw inv2.error;
 
     const userId = await createTestUser(email);
 
-    const { count } = await admin
-      .from('memberships')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId);
-    expect(count).toBe(0);
+    expect(await membershipsOf(userId)).toEqual([]);
   });
 
   it('no matching invitation: signup succeeds, no membership created', async () => {
     const email = `slice7-${testStamp}-orphan@example.test`;
     const userId = await createTestUser(email);
 
-    const { count } = await admin
-      .from('memberships')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId);
-    expect(count).toBe(0);
+    expect(await membershipsOf(userId)).toEqual([]);
   });
 
   it('multiple matching invitations across publications: all resolve', async () => {
     const email = `slice7-${testStamp}-multi@example.test`;
-    const { data: pub2, error: pub2Error } = await admin
-      .from('publications')
-      .insert({ slug: `slice7-${testStamp}-pub2`, name: 'Second pub' })
-      .select('id')
-      .single();
-    if (pub2Error) throw pub2Error;
-    createdPublicationIds.push(pub2.id);
+    const pub2Id = await createPublication(`slice7-${testStamp}-pub2`, 'Second pub');
 
-    await admin.from('invitations').insert([
+    const inv3 = await admin.from('invitations').insert([
       { email, publication_id: publicationId, role: 'reader' },
-      { email, publication_id: pub2.id, role: 'editor' },
+      { email, publication_id: pub2Id, role: 'editor' },
     ]);
+    if (inv3.error) throw inv3.error;
 
     const userId = await createTestUser(email);
 
-    const { data: memberships } = await admin
-      .from('memberships')
-      .select('publication_id, role')
-      .eq('user_id', userId);
+    const memberships = await membershipsOf(userId);
     expect(memberships).toHaveLength(2);
     expect(memberships).toEqual(
       expect.arrayContaining([
         { publication_id: publicationId, role: 'reader' },
-        { publication_id: pub2.id, role: 'editor' },
+        { publication_id: pub2Id, role: 'editor' },
       ]),
     );
   });
@@ -205,20 +195,8 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
       $body$;
     `;
 
-    // exec_sql_unsafe is a test-only helper seeded by supabase/seed.sql
-    // (granted to service_role only). If absent, skip cleanly.
-    type AdminWithExec = SupabaseClient<Database> & {
-      rpc: (fn: 'exec_sql_unsafe', args: { sql: string }) => Promise<{ error: unknown }>;
-    };
-    const adminExec = admin as unknown as AdminWithExec;
-
-    const { error: forceError } = await adminExec.rpc('exec_sql_unsafe', {
-      sql: forceThrowSql,
-    });
-    if (forceError) {
-      console.warn('invitations test: skipping trigger-wrapper case — exec_sql_unsafe not seeded');
-      return;
-    }
+    // exec_sql_unsafe is a test-only helper from supabase/seed.sql.
+    await execSql(admin, forceThrowSql);
 
     try {
       const email = `slice7-${testStamp}-trigger-throws@example.test`;
@@ -231,7 +209,7 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
       expect(data.user).not.toBeNull();
       if (data.user) createdUserIds.push(data.user.id);
     } finally {
-      await adminExec.rpc('exec_sql_unsafe', { sql: restoreSql });
+      await execSql(admin, restoreSql);
     }
   });
 
@@ -241,9 +219,10 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
     // nothing). This is the "user already existed when invited" case.
     const userId = await createTestUser(email);
 
-    await admin
+    const inv4 = await admin
       .from('invitations')
       .insert({ email, publication_id: publicationId, role: 'reader' });
+    if (inv4.error) throw inv4.error;
 
     const userClient = createClient<Database>(url!, anonKey!, {
       auth: { autoRefreshToken: false, persistSession: false },
@@ -263,12 +242,8 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
     expect(count2).toBe(0);
 
     // Sanity: membership now exists.
-    const { data: membership } = await admin
-      .from('memberships')
-      .select('role')
-      .eq('user_id', userId)
-      .eq('publication_id', publicationId)
-      .maybeSingle();
-    expect(membership?.role).toBe('reader');
+    expect(await membershipsOf(userId)).toEqual([
+      { publication_id: publicationId, role: 'reader' },
+    ]);
   });
 });

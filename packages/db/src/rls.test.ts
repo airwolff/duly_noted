@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from './service-client.js';
 import type { Database } from './types.js';
 import { localSupabaseEnv } from './test-env.js';
+import { deletePublications, execSql, lit } from './test-sql.js';
 
 // Integration test: proves cross-publication RLS isolation under the
 // Slice 5 membership-aware policies. Needs a local Supabase stack; the CI
@@ -28,21 +29,13 @@ describe.skipIf(skip)('Slice 5 membership-aware RLS', () => {
     const slugA = `rls-a-${stamp}`;
     const slugB = `rls-b-${stamp}`;
 
-    const a = await admin
-      .from('publications')
-      .insert({ slug: slugA, name: 'A' })
-      .select('id')
-      .single();
-    if (a.error) throw a.error;
-    pubA = a.data.id;
-
-    const b = await admin
-      .from('publications')
-      .insert({ slug: slugB, name: 'B' })
-      .select('id')
-      .single();
-    if (b.error) throw b.error;
-    pubB = b.data.id;
+    pubA = crypto.randomUUID();
+    pubB = crypto.randomUUID();
+    await execSql(
+      admin,
+      `insert into public.publications (id, slug, name)
+       values (${lit(pubA)}, ${lit(slugA)}, 'A'), (${lit(pubB)}, ${lit(slugB)}, 'B')`,
+    );
 
     const email = `rls-test-${stamp}@example.test`;
     const created = await admin.auth.admin.createUser({
@@ -53,10 +46,11 @@ describe.skipIf(skip)('Slice 5 membership-aware RLS', () => {
     if (created.error) throw created.error;
     userId = created.data.user!.id;
 
-    const m = await admin
-      .from('memberships')
-      .insert({ user_id: userId, publication_id: pubA, role: 'reader' });
-    if (m.error) throw m.error;
+    await execSql(
+      admin,
+      `insert into public.memberships (user_id, publication_id, role)
+       values (${lit(userId)}, ${lit(pubA)}, 'reader')`,
+    );
 
     authedClient = createClient<Database>(url!, anonKey!, {
       auth: { autoRefreshToken: false, persistSession: false },
@@ -71,8 +65,10 @@ describe.skipIf(skip)('Slice 5 membership-aware RLS', () => {
   afterAll(async () => {
     if (!admin) return;
     if (userId) await admin.auth.admin.deleteUser(userId);
-    if (pubA) await admin.from('publications').delete().eq('id', pubA);
-    if (pubB) await admin.from('publications').delete().eq('id', pubB);
+    await deletePublications(
+      admin,
+      [pubA, pubB].filter((id) => id !== undefined),
+    );
   });
 
   it('hides publications the user has no membership in', async () => {
@@ -97,9 +93,11 @@ describe.skipIf(skip)('Slice 5 membership-aware RLS', () => {
     });
     if (other.error) throw other.error;
     const otherUserId = other.data.user!.id;
-    await admin
-      .from('memberships')
-      .insert({ user_id: otherUserId, publication_id: pubA, role: 'reader' });
+    await execSql(
+      admin,
+      `insert into public.memberships (user_id, publication_id, role)
+       values (${lit(otherUserId)}, ${lit(pubA)}, 'reader')`,
+    );
 
     try {
       const { data } = await authedClient.from('memberships').select('user_id');
