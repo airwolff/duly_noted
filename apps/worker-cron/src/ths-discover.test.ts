@@ -224,6 +224,20 @@ describe('discoverThsLocation', () => {
     expect(outcome.notReady).toBe(1);
   });
 
+  it('throws, without fetching it, when the master points off the THS CDN', async () => {
+    const offCdn = UNION_MASTER.replace(/^chunklist_.*$/m, 'https://example.com/chunklist.m3u8');
+    const { fetchImpl, calls } = fetchStub({
+      ...happyReplies,
+      [MASTER]: { status: 200, body: offCdn },
+    });
+    const { client, upserts } = dbStub([77988]);
+    await expect(
+      discoverThsLocation({ supabase: client, fetchImpl, now: () => NOW }, 140, [board()]),
+    ).rejects.toThrow(/not a THS chunklist URL/);
+    expect(calls).not.toContain('https://example.com/chunklist.m3u8');
+    expect(upserts).toEqual([]);
+  });
+
   it('leaves a recording that is still growing (no #EXT-X-ENDLIST) for the next run', async () => {
     const live = UNION_CHUNKLIST.replace('#EXT-X-ENDLIST', '');
     const { fetchImpl } = fetchStub({ ...happyReplies, [CHUNKLIST]: { status: 200, body: live } });

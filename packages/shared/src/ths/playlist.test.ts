@@ -15,6 +15,20 @@ describe('parseMasterPlaylist', () => {
     );
   });
 
+  it.each([
+    ['another host', 'https://example.com/chunklist_w1.m3u8'],
+    [
+      'plain http',
+      'http://cdn.townhallstreams.com/vod/_definst_/mp4:union_me/a.mp4/chunklist_w1.m3u8',
+    ],
+    ['a path outside the VOD tree', '/admin/chunklist_w1.m3u8'],
+    ['a non-playlist file', 'media_w1_0.ts'],
+    ['a query string', 'chunklist_w1.m3u8?redirect=https://example.com'],
+  ])('throws on a variant that resolves to %s', (_label, uri) => {
+    const master = `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n${uri}\n`;
+    expect(() => parseMasterPlaylist(master, MASTER_URL)).toThrow(/not a THS chunklist URL/);
+  });
+
   it('throws on a master with no variant', () => {
     expect(() => parseMasterPlaylist('#EXTM3U\n#EXT-X-VERSION:3\n', MASTER_URL)).toThrow(
       /no variant/,

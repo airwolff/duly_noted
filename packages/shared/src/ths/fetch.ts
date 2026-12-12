@@ -12,7 +12,7 @@ export type ThsFetch = (
 ) => Promise<{ status: number; text(): Promise<string> }>;
 
 /** Per-request ceiling. THS pages and playlists answer in well under a second. */
-export const THS_FETCH_TIMEOUT_MS = 30_000;
+const THS_FETCH_TIMEOUT_MS = 30_000;
 
 /**
  * GET a THS page or playlist with the generic User-Agent and a timeout.

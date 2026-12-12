@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Town Hall Streams site origin. Archive and stream pages live here. */
-export const THS_ORIGIN = 'https://townhallstreams.com';
+const THS_ORIGIN = 'https://townhallstreams.com';
 
 /**
  * Generic User-Agent for every THS request (root CLAUDE.md §6: no project or
@@ -35,6 +35,19 @@ export const thsHlsUrlSchema = z
   .regex(
     /^https:\/\/cdn\.townhallstreams\.com\/vod\/_definst_\/mp4:[a-z0-9_]+\/[^/?#\s]+\.mp4\/playlist\.m3u8$/,
     'not a Town Hall Streams master playlist URL',
+  );
+
+/**
+ * The variant (chunklist) playlist a master points to, once resolved against
+ * the master URL: the same CDN host and VOD path, ending `.m3u8`. It is
+ * fetched, never stored, but is still scraped input, so it is checked before
+ * the request (root CLAUDE.md §6; audit 2026-12-11 F11).
+ */
+export const thsChunklistUrlSchema = z
+  .string()
+  .regex(
+    /^https:\/\/cdn\.townhallstreams\.com\/vod\/_definst_\/mp4:[a-z0-9_]+\/[^/?#\s]+\.mp4\/[^/?#\s]+\.m3u8$/,
+    'not a Town Hall Streams chunklist URL',
   );
 
 /**
