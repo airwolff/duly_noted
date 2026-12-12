@@ -21,15 +21,17 @@ function LoginForm() {
   async function signInWithPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus('working');
-    const { error } = await getSupabaseBrowserClient().auth.signInWithPassword({
-      email,
-      password,
-    });
+    const supabase = getSupabaseBrowserClient();
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       setStatus('error');
       setErrorMessage(loginErrorMessage(error.message));
       return;
     }
+    // Apply any invitation waiting for this account before the first page
+    // renders (fix-brief A10). Logged, never blocks sign-in.
+    const { error: resolveError } = await supabase.rpc('resolve_pending_invitations');
+    if (resolveError) console.warn('login: resolve_pending_invitations failed', resolveError);
     // A full navigation, so server components render with the new cookie.
     window.location.assign(redirectTo);
   }

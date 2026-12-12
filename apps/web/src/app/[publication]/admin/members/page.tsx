@@ -50,7 +50,7 @@ export default async function AdminMembersPage({
       </section>
 
       <section className="mt-12">
-        <h2 className="text-lg font-medium">Pending invitations</h2>
+        <h2 className="text-lg font-medium">Invited, not signed in yet</h2>
         {pending && pending.length > 0 ? (
           <table className="mt-4 w-full border-collapse text-sm">
             <thead>
@@ -73,7 +73,7 @@ export default async function AdminMembersPage({
             </tbody>
           </table>
         ) : (
-          <p className="mt-4 text-slate-600">No pending invitations.</p>
+          <p className="mt-4 text-slate-600">Everyone invited has signed in.</p>
         )}
       </section>
     </main>

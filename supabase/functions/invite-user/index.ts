@@ -131,11 +131,31 @@ Deno.serve(async (request) => {
   if (conflict === 'invitation_pending') {
     return jsonResponse({ error: 'invitation_pending' }, 409);
   }
+  // The email already has an account (but no membership here). Supabase
+  // won't send an invite to an existing account, so record the invitation
+  // and let resolve_pending_invitations apply it at their next sign-in.
+  const existingAccount = conflict === 'existing_account';
 
   // 4. Identify the inviter for invited_by_user_id audit trail.
   const inviterId = callerId;
 
-  // 5. Insert invitation row first so the trigger has something to
+  // 5. An expired invitation that was never accepted still holds the
+  //    partial unique index (accepted_at and revoked_at null), so retire it
+  //    before inserting the new one.
+  const { error: staleError } = await adminClient
+    .from('invitations')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('email', email)
+    .eq('publication_id', publication_id)
+    .is('accepted_at', null)
+    .is('revoked_at', null)
+    .lte('expires_at', new Date().toISOString());
+  if (staleError) {
+    console.error(`invite-user: stale invitation cleanup failed: ${staleError.message}`);
+    return jsonResponse({ error: 'internal_error' }, 500);
+  }
+
+  // 6. Insert invitation row first so the trigger has something to
   //    resolve when inviteUserByEmail creates the auth.users row.
   const { data: invitation, error: insertError } = await adminClient
     .from('invitations')
@@ -147,7 +167,11 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: 'insert_failed' }, 500);
   }
 
-  // 6. Call inviteUserByEmail. On failure, mark invitation revoked so
+  if (existingAccount) {
+    return jsonResponse({ ok: true, invitation_id: invitation.id, existing_account: true }, 200);
+  }
+
+  // 7. Call inviteUserByEmail. On failure, mark invitation revoked so
   //    the partial unique index does not block a retry.
   const { error: inviteError } = await adminClient.auth.admin.inviteUserByEmail(email);
   if (inviteError) {
