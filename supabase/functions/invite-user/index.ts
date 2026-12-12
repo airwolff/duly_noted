@@ -82,14 +82,22 @@ Deno.serve(async (request) => {
   const { role, publication_id } = payload;
 
   // 1. Re-verify caller is admin of the requested publication via a
-  //    user-scoped client. RLS scopes memberships to auth.uid().
+  //    user-scoped client. The explicit user_id filter is the check;
+  //    RLS (memberships readable only where user_id = auth.uid()) is
+  //    defense in depth (apps/web/CLAUDE.md §3).
   const userClient = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
     global: { headers: { Authorization: authHeader } },
     auth: { autoRefreshToken: false, persistSession: false },
   });
+  const { data: callerData } = await userClient.auth.getUser();
+  const callerId = callerData.user?.id;
+  if (!callerId) {
+    return jsonResponse({ error: 'unauthorized' }, 401);
+  }
   const { data: membership, error: membershipError } = await userClient
     .from('memberships')
     .select('role')
+    .eq('user_id', callerId)
     .eq('publication_id', publication_id)
     .eq('role', 'admin')
     .maybeSingle();
@@ -125,8 +133,7 @@ Deno.serve(async (request) => {
   }
 
   // 4. Identify the inviter for invited_by_user_id audit trail.
-  const { data: callerData } = await userClient.auth.getUser();
-  const inviterId = callerData.user?.id ?? null;
+  const inviterId = callerId;
 
   // 5. Insert invitation row first so the trigger has something to
   //    resolve when inviteUserByEmail creates the auth.users row.

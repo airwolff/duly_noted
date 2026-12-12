@@ -10,7 +10,8 @@ export interface Viewer {
  * Who is looking at a publication page, for the header's account links.
  * Signed out returns early: with no session cookie, getUser() answers
  * locally, so anonymous page views cost no extra request. The admin check
- * reads the caller's own membership; RLS limits memberships to the caller.
+ * filters on the caller's user_id explicitly; RLS (memberships readable only
+ * by their own user) is defense in depth.
  * It drives only which links show. The admin page re-checks the role before
  * rendering anything.
  */
@@ -26,6 +27,7 @@ export async function getViewer(
   const { data } = await supabase
     .from('memberships')
     .select('role')
+    .eq('user_id', user.id)
     .eq('publication_id', publicationId)
     .eq('role', 'admin')
     .maybeSingle();
