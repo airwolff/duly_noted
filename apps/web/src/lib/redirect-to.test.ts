@@ -29,4 +29,32 @@ describe('sanitizeRedirectTo', () => {
   it('preserves query strings on same-origin paths', () => {
     expect(sanitizeRedirectTo('/foo?bar=baz')).toBe('/foo?bar=baz');
   });
+
+  it('preserves an encoded nested redirect (the /account/password?next= shape)', () => {
+    expect(sanitizeRedirectTo('/account/password?next=%2Fdemo')).toBe(
+      '/account/password?next=%2Fdemo',
+    );
+    expect(sanitizeRedirectTo('/demo/town/board/id#segment-1')).toBe(
+      '/demo/town/board/id#segment-1',
+    );
+  });
+
+  // Audit 2026-12-11 F1: each of these resolves to https://evil.com/ in a
+  // WHATWG URL parser (browsers, Node, Next's Link) despite starting with "/".
+  it.each([
+    ['backslash', '/\\evil.com'],
+    ['backslash after slash', '/\\/evil.com'],
+    ['tab', '/\t/evil.com'],
+    ['newline', '/\n/evil.com'],
+    ['carriage return', '/\r/evil.com'],
+    ['NUL', '/\u0000/evil.com'],
+  ])('rejects the %s variant', (_label, payload) => {
+    expect(sanitizeRedirectTo(payload)).toBe('/');
+  });
+
+  it('rejects the decoded form of %5C and %09 payloads', () => {
+    // URLSearchParams.get() decodes before the value reaches us.
+    expect(sanitizeRedirectTo(new URLSearchParams('r=%2F%5Cevil.com').get('r'))).toBe('/');
+    expect(sanitizeRedirectTo(new URLSearchParams('r=%2F%09%2Fevil.com').get('r'))).toBe('/');
+  });
 });

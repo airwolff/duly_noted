@@ -6,10 +6,11 @@
 
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { createBrowserClient } from '@duly-noted/db';
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '';
+import {
+  SUPABASE_ANON_KEY,
+  SUPABASE_URL,
+  getSupabaseBrowserClient,
+} from '@/lib/supabase-browser.js';
 
 type Role = 'reader' | 'editor' | 'admin';
 
@@ -48,10 +49,7 @@ export function InviteForm({ publicationId }: { publicationId: string }) {
     setStatus('sending');
     setMessage('');
 
-    const supabase = createBrowserClient({
-      supabaseUrl: SUPABASE_URL,
-      supabaseAnonKey: SUPABASE_ANON_KEY,
-    });
+    const supabase = getSupabaseBrowserClient();
     const { data: sessionData } = await supabase.auth.getSession();
     const session = sessionData.session;
     if (!session) {

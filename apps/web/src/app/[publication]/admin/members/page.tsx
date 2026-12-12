@@ -16,9 +16,15 @@ export default async function AdminMembersPage({
   const publication = await resolvePublication(supabase, slug);
   if (!publication) notFound();
 
+  // The explicit user_id filter is the check; RLS is defense in depth.
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) notFound();
   const { data: adminMembership } = await supabase
     .from('memberships')
     .select('role')
+    .eq('user_id', user.id)
     .eq('publication_id', publication.id)
     .eq('role', 'admin')
     .maybeSingle();
