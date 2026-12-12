@@ -42,9 +42,12 @@ export interface EmbeddingDeps {
   embed: CallEmbedder;
 }
 
+// segments is parsed inside runEmbeddingOnce's try block, after the claim
+// has moved the row to embedding_inflight, so a parse failure abandons the
+// row instead of stranding it (audit 2026-12-11 F-NIT-2).
 interface ClaimedEmbeddingMeeting {
   id: string;
-  segments: ClaimSegment[];
+  rawSegments: unknown;
 }
 
 async function claimEmbeddingMeeting(
@@ -61,7 +64,7 @@ async function claimEmbeddingMeeting(
   }
   return {
     id: row.id,
-    segments: claimSegmentsSchema.parse(row.segments),
+    rawSegments: row.segments,
   };
 }
 
@@ -86,11 +89,12 @@ export async function runEmbeddingOnce(deps: EmbeddingDeps): Promise<EmbeddingOu
   if (!meeting) return { kind: 'idle' };
 
   try {
-    if (meeting.segments.length === 0) {
+    const segments: ClaimSegment[] = claimSegmentsSchema.parse(meeting.rawSegments);
+    if (segments.length === 0) {
       throw new Error('embedding row has no segments');
     }
 
-    const inputs = meeting.segments.map((s) =>
+    const inputs = segments.map((s) =>
       buildEmbeddingInput({
         title: s.title,
         description: s.description,
@@ -99,11 +103,11 @@ export async function runEmbeddingOnce(deps: EmbeddingDeps): Promise<EmbeddingOu
     );
     const embeddings = await deps.embed(inputs);
 
-    if (embeddings.length !== meeting.segments.length) {
-      throw new Error(`expected ${meeting.segments.length} vectors, got ${embeddings.length}`);
+    if (embeddings.length !== segments.length) {
+      throw new Error(`expected ${segments.length} vectors, got ${embeddings.length}`);
     }
 
-    const segmentEmbeddings = meeting.segments.map((s, i) => ({
+    const segmentEmbeddings = segments.map((s, i) => ({
       segment_id: s.id,
       embedding: embeddings[i]!,
     }));
@@ -116,7 +120,7 @@ export async function runEmbeddingOnce(deps: EmbeddingDeps): Promise<EmbeddingOu
       throw new Error(`complete_embedding RPC failed: ${completeErr.message}`);
     }
 
-    return { kind: 'embedded', meetingId: meeting.id, segmentCount: meeting.segments.length };
+    return { kind: 'embedded', meetingId: meeting.id, segmentCount: segments.length };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await abandon(deps.supabase, meeting.id, message);

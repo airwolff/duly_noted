@@ -2,6 +2,7 @@ import { createServiceClient } from '@duly-noted/db';
 import { loadEnv } from './env.js';
 import { createOpenAIEmbedder } from './embedding/openai.js';
 import { createAnthropicCaller } from './pipeline/anthropic.js';
+import { reapStaleMeetings } from './pipeline/reap.js';
 import { startPollLoop } from './poll-loop.js';
 
 async function main(): Promise<void> {
@@ -32,15 +33,18 @@ async function main(): Promise<void> {
   const callStructured = createAnthropicCaller(env.ANTHROPIC_API_KEY);
   const embed = createOpenAIEmbedder(env.OPENAI_API_KEY);
 
-  const handle = startPollLoop({
-    supabase,
-    supabaseUrl: env.SUPABASE_URL,
-    asrVendorApiKey: env.ASR_VENDOR_API_KEY,
-    asrWebhookSecret: env.ASR_WEBHOOK_SECRET,
-    callStructured,
-    embed,
-    ytDlpProxyUrl: env.YT_DLP_PROXY_URL,
-  });
+  const handle = startPollLoop(
+    {
+      supabase,
+      supabaseUrl: env.SUPABASE_URL,
+      asrVendorApiKey: env.ASR_VENDOR_API_KEY,
+      asrWebhookSecret: env.ASR_WEBHOOK_SECRET,
+      callStructured,
+      embed,
+      ytDlpProxyUrl: env.YT_DLP_PROXY_URL,
+    },
+    { reap: () => reapStaleMeetings(supabase) },
+  );
 
   const shutdown = (signal: NodeJS.Signals): void => {
     console.log(`worker received ${signal}, shutting down`);

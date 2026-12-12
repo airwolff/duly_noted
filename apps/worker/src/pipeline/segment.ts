@@ -24,6 +24,15 @@ import type { CallStructured } from './anthropic.js';
 import { markFailed } from './fail.js';
 import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
 
+// Output caps per call. Adaptive thinking (anthropic.ts) shares each cap
+// with the answer, so they leave room for it: the answers themselves are a
+// marker list (step 1), one token (step 2) and a title plus description
+// (step 3). A cap is a ceiling; only generated tokens are billed. Step 1
+// stays under the SDK's non-streaming limit (~21K tokens).
+const STEP_1_MAX_TOKENS = 16000;
+const STEP_2_MAX_TOKENS = 4096;
+const STEP_3_MAX_TOKENS = 8192;
+
 /**
  * Slice 3 segmentation orchestrator. Picks up a meeting parked at
  * status='segmenting' (Edge Function-set), runs the three-step Anthropic
@@ -185,7 +194,7 @@ async function extractMarkers(
       systemPrompt: STEP_1_SYSTEM_PROMPT,
       userPrompt: chunk,
       jsonSchema: step1JsonSchema,
-      maxTokens: 4096,
+      maxTokens: STEP_1_MAX_TOKENS,
     });
     const parsed = step1OutputSchema.parse(raw);
     const tokens = parsed.markers.map((m) => m.start_token);
@@ -223,7 +232,7 @@ async function determineBoundaries(
       systemPrompt: STEP_2_SYSTEM_PROMPT,
       userPrompt,
       jsonSchema: step2JsonSchema,
-      maxTokens: 256,
+      maxTokens: STEP_2_MAX_TOKENS,
     });
     const parsed = step2OutputSchema.parse(raw);
     const offending = validateTTokens([parsed.end_token], lookup);
@@ -278,7 +287,7 @@ async function generateTitlesAndDescriptions(
           systemPrompt: STEP_3_SYSTEM_PROMPT,
           userPrompt: userPrompt + correctionNote,
           jsonSchema: step3JsonSchema,
-          maxTokens: 1024,
+          maxTokens: STEP_3_MAX_TOKENS,
         }),
       parseStep3WithLengthDetail,
       `step3 meeting_id=${meetingId} sequence_order=${i}`,
