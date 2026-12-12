@@ -373,6 +373,10 @@ export interface Database {
         Args: { p_meeting_id: string; p_error_text: string };
         Returns: void;
       };
+      reap_stale_meetings: {
+        Args: { p_inflight_minutes?: number; p_transcribing_hours?: number };
+        Returns: number;
+      };
       search_segments: {
         Args: {
           query_text: string;

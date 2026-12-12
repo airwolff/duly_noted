@@ -7,6 +7,10 @@ services:
     branch: main
     dockerfilePath: ./apps/worker/Dockerfile
     dockerContext: .
+    # On SIGTERM the worker finishes its current tick before exiting. Give
+    # it Render's maximum (300s) so a deploy rarely kills a tick; one that
+    # still runs over is failed by reap_stale_meetings (audit 2026-12-11 F3).
+    maxShutdownDelaySeconds: 300
     envVars:
       - fromGroup: duly-noted-shared
       - fromGroup: duly-noted-worker

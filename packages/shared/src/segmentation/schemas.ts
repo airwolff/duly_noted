@@ -91,8 +91,11 @@ export type Step2Output = z.infer<typeof step2OutputSchema>;
 export const step3JsonSchema = {
   type: 'object',
   properties: {
-    title: { type: 'string', minLength: 1, maxLength: TITLE_MAX_LEN },
-    description: { type: 'string', minLength: 1, maxLength: DESCRIPTION_MAX_LEN },
+    // Length bounds live in step3OutputSchema (Zod) only, as for the
+    // summary schema: the API does not enforce minLength/maxLength (SPEC
+    // §Stage 4; audit 2026-12-11 F-NIT-3).
+    title: { type: 'string' },
+    description: { type: 'string' },
   },
   required: ['title', 'description'],
   additionalProperties: false,

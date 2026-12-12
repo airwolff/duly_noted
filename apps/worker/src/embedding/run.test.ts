@@ -19,7 +19,8 @@ interface ClaimSegment {
 }
 
 interface StubOptions {
-  claim: { id: string; segments: ClaimSegment[] } | null;
+  // unknown[] so a test can hand back malformed rows.
+  claim: { id: string; segments: ClaimSegment[] | unknown[] } | null;
   completeError?: string;
   abandonError?: string;
 }
@@ -129,6 +130,20 @@ describe('runEmbeddingOnce', () => {
     expect(embed).not.toHaveBeenCalled();
     expect(rpcCalls.some((c) => c.fn === 'complete_embedding')).toBe(false);
     expect(rpcCalls.some((c) => c.fn === 'abandon_embedding_meeting')).toBe(true);
+  });
+
+  it('abandons (not strands) a claimed row whose segments fail to parse', async () => {
+    const { client, rpcCalls } = makeStubClient({
+      claim: { id: 'meeting-bad', segments: [{ id: 42 }] },
+    });
+    const embed: CallEmbedder = vi.fn();
+
+    const outcome = await runEmbeddingOnce({ supabase: client, embed });
+
+    expect(outcome.kind).toBe('failed');
+    expect(embed).not.toHaveBeenCalled();
+    const abandon = rpcCalls.find((c) => c.fn === 'abandon_embedding_meeting');
+    expect((abandon?.args as { p_meeting_id: string }).p_meeting_id).toBe('meeting-bad');
   });
 
   it('abandons when the embedder throws', async () => {

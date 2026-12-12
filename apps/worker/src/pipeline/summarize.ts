@@ -17,8 +17,8 @@ import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
 /**
  * Slice 4 summarization orchestrator. Picks up a meeting parked at
  * status='summarizing' (Slice 3-set), runs the single Anthropic summary call,
- * and atomically writes the summary + advances status to 'published' via the
- * complete_summarization RPC. The claim RPC moves the row to the transient
+ * and atomically writes the summary + advances status to 'embedding' via the
+ * complete_summarization RPC (the embedding pass then publishes it). The claim RPC moves the row to the transient
  * 'summarizing_inflight' state so re-claim is gated while the LLM call runs
  * outside the Postgres transaction (mirrors Slice 3's chaptering pattern).
  *
@@ -27,9 +27,10 @@ import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
  * retries internally; an exception escaping it is terminal.
  */
 
-// ~8K Opus 4.7 effective input tokens leaves comfortable headroom for the
-// largest expected summary. Per SPEC §Stage 6 the summary is ~500 tokens.
-const SUMMARY_MAX_OUTPUT_TOKENS = 2048;
+// Per SPEC §Stage 6 the summary is ~500 tokens. Adaptive thinking
+// (anthropic.ts) shares this cap with the answer, so it leaves room for it;
+// only generated tokens are billed.
+const SUMMARY_MAX_OUTPUT_TOKENS = 8192;
 
 export type SummarizeOutcome =
   | { kind: 'idle' }
