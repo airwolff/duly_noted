@@ -18,15 +18,24 @@ export function AuthHashHandler() {
       window.location.assign(`/login?error=${encodeURIComponent(parsed.code)}`);
       return;
     }
-    void getSupabaseBrowserClient()
-      .auth.setSession({
+    const supabase = getSupabaseBrowserClient();
+    void supabase.auth
+      .setSession({
         access_token: parsed.accessToken,
         refresh_token: parsed.refreshToken,
       })
-      .then(({ error }) => {
+      .then(async ({ error }) => {
         if (error) {
           window.location.assign('/login?error=link_expired');
-        } else if (needsPassword(parsed.type)) {
+          return;
+        }
+        // Apply any invitation waiting for this account (fix-brief A10).
+        // Logged, never blocks sign-in.
+        const { error: resolveError } = await supabase.rpc('resolve_pending_invitations');
+        if (resolveError) {
+          console.warn('auth-hash: resolve_pending_invitations failed', resolveError);
+        }
+        if (needsPassword(parsed.type)) {
           window.location.assign(`/account/password?next=${encodeURIComponent(here)}`);
         } else {
           window.location.reload();

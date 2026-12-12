@@ -56,6 +56,36 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
     );
   }
 
+  async function signInAs(email: string) {
+    const userClient = createClient<Database>(url!, anonKey!, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const signedIn = await userClient.auth.signInWithPassword({ email, password: TEST_PASSWORD });
+    if (signedIn.error) throw signedIn.error;
+    return userClient;
+  }
+
+  async function acceptedAt(email: string, pubId: string = publicationId) {
+    const { data, error } = await admin
+      .from('invitations')
+      .select('accepted_at')
+      .eq('email', email)
+      .eq('publication_id', pubId)
+      .is('revoked_at', null)
+      .single();
+    if (error) throw error;
+    return data.accepted_at;
+  }
+
+  async function conflictFor(email: string) {
+    const { data, error } = await admin.rpc('check_invite_conflicts', {
+      p_email: email,
+      p_publication_id: publicationId,
+    });
+    if (error) throw error;
+    return data;
+  }
+
   async function createTestUser(email: string) {
     const { data, error } = await admin.auth.admin.createUser({
       email,
@@ -68,7 +98,7 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
     return userId;
   }
 
-  it('happy path: open invitation resolves into membership at user creation', async () => {
+  it('happy path: membership at user creation; invitation accepted only at sign-in', async () => {
     const email = `slice7-${testStamp}-happy@example.test`;
     const ins = await admin
       .from('invitations')
@@ -80,13 +110,45 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
     expect(await membershipsOf(userId)).toEqual([
       { role: 'reader', publication_id: publicationId },
     ]);
+    // inviteUserByEmail creates the auth.users row at invite time, so the
+    // trigger must not mark the invitation accepted (audit 2026-12-11 Q4).
+    expect(await acceptedAt(email)).toBeNull();
+    expect(await conflictFor(email)).toBe('invitation_pending');
 
-    const { data: invitation } = await admin
+    const userClient = await signInAs(email);
+    const { data: count, error } = await userClient.rpc('resolve_pending_invitations');
+    expect(error).toBeNull();
+    expect(count).toBe(1);
+    expect(await acceptedAt(email)).not.toBeNull();
+    expect(await conflictFor(email)).toBe('already_member');
+  });
+
+  it('check_invite_conflicts: existing account without membership, and unknown email', async () => {
+    const email = `slice7-${testStamp}-existing@example.test`;
+    await createTestUser(email);
+    expect(await conflictFor(email)).toBe('existing_account');
+    expect(await conflictFor(email.toUpperCase())).toBe('existing_account');
+    expect(await conflictFor(`slice7-${testStamp}-nobody@example.test`)).toBe('ok');
+  });
+
+  it('resolve_pending_invitations accepts an expired invitation the trigger already applied', async () => {
+    const email = `slice7-${testStamp}-late@example.test`;
+    const ins = await admin
       .from('invitations')
-      .select('accepted_at')
-      .eq('email', email)
-      .maybeSingle();
-    expect(invitation?.accepted_at).not.toBeNull();
+      .insert({ email, publication_id: publicationId, role: 'reader' });
+    if (ins.error) throw ins.error;
+    await createTestUser(email);
+    // The invitation lapses before the person signs in.
+    await execSql(
+      admin,
+      `update public.invitations set expires_at = now() - interval '1 minute' where email = ${lit(email)}`,
+    );
+
+    const userClient = await signInAs(email);
+    const { data: count, error } = await userClient.rpc('resolve_pending_invitations');
+    expect(error).toBeNull();
+    expect(count).toBe(1);
+    expect(await acceptedAt(email)).not.toBeNull();
   });
 
   it('expired invitation: signup succeeds but creates no membership', async () => {
@@ -165,35 +227,14 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
       end;
       $body$;
     `;
-    const restoreSql = `
-      create or replace function public.handle_new_auth_user()
-      returns trigger language plpgsql security definer
-      set search_path = public, auth as $body$
-      declare
-        matched_ids uuid[];
-      begin
-        select array_agg(id) into matched_ids
-          from public.invitations
-         where email = NEW.email
-           and accepted_at is null and revoked_at is null
-           and expires_at > now();
-        if matched_ids is null or array_length(matched_ids, 1) is null then
-          return NEW;
-        end if;
-        insert into public.memberships (user_id, publication_id, role)
-        select NEW.id, publication_id, role from public.invitations
-         where id = any(matched_ids)
-        on conflict (user_id, publication_id) do nothing;
-        update public.invitations set accepted_at = now()
-         where id = any(matched_ids);
-        return NEW;
-      exception when others then
-        raise warning 'handle_new_auth_user: failed for user_id=%, email=%, error=%',
-          NEW.id, NEW.email, SQLERRM;
-        return NEW;
-      end;
-      $body$;
-    `;
+    // Restore whatever definition the migrations installed, not a copy
+    // that could drift from it.
+    const liveDef = await querySql<{ def: string }>(
+      admin,
+      `select pg_get_functiondef('public.handle_new_auth_user()'::regprocedure) as def`,
+    );
+    const restoreSql = liveDef[0]?.def;
+    if (!restoreSql) throw new Error('could not read handle_new_auth_user definition');
 
     // exec_sql_unsafe is a test-only helper from supabase/seed.sql.
     await execSql(admin, forceThrowSql);
@@ -224,14 +265,7 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
       .insert({ email, publication_id: publicationId, role: 'reader' });
     if (inv4.error) throw inv4.error;
 
-    const userClient = createClient<Database>(url!, anonKey!, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
-    const signedIn = await userClient.auth.signInWithPassword({
-      email,
-      password: TEST_PASSWORD,
-    });
-    if (signedIn.error) throw signedIn.error;
+    const userClient = await signInAs(email);
 
     const { data: count1, error: e1 } = await userClient.rpc('resolve_pending_invitations');
     expect(e1).toBeNull();

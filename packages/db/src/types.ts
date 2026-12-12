@@ -407,7 +407,7 @@ export interface Database {
       };
       check_invite_conflicts: {
         Args: { p_email: string; p_publication_id: string };
-        Returns: 'already_member' | 'invitation_pending' | 'ok';
+        Returns: 'invitation_pending' | 'already_member' | 'existing_account' | 'ok';
       };
     };
     Enums: {

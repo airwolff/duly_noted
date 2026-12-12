@@ -21,5 +21,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(target);
   }
 
+  // Apply any invitation waiting for this account now, not at the next
+  // token refresh (fix-brief A10). Logged, never blocks sign-in.
+  const { error: resolveError } = await supabase.rpc('resolve_pending_invitations');
+  if (resolveError) {
+    console.warn('auth/callback: resolve_pending_invitations failed', resolveError);
+  }
+
   return NextResponse.redirect(new URL(redirectTo, request.url));
 }
