@@ -17,15 +17,23 @@ type Role = 'reader' | 'editor' | 'admin';
 interface InviteResponse {
   ok?: boolean;
   invitation_id?: string;
+  existing_account?: boolean;
   error?: string;
+  detail?: string;
 }
+
+const EXISTING_ACCOUNT_MESSAGE =
+  "This person already has an account. They'll have access the next time they sign in.";
 
 function describeError(code: string): string {
   switch (code) {
     case 'already_member':
       return 'That email is already a member of this publication.';
     case 'invitation_pending':
-      return 'An open invitation already exists for that email.';
+      return (
+        "This person has been invited and hasn't signed in yet. If the email link " +
+        'expired, they can use “Email me a sign-in link” on the sign-in page.'
+      );
     case 'forbidden':
       return 'You do not have permission to invite members.';
     case 'unauthenticated':
@@ -90,12 +98,13 @@ export function InviteForm({ publicationId }: { publicationId: string }) {
 
     if (!response.ok || !body.ok || !body.invitation_id) {
       setStatus('error');
-      setMessage(describeError(body.error ?? 'invite_failed'));
+      const described = describeError(body.error ?? 'invite_failed');
+      setMessage(body.detail ? `${described} (${body.detail})` : described);
       return;
     }
 
     setStatus('sent');
-    setMessage('Invitation sent.');
+    setMessage(body.existing_account ? EXISTING_ACCOUNT_MESSAGE : 'Invitation sent.');
     setEmail('');
     router.refresh();
   }

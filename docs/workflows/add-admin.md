@@ -47,9 +47,12 @@ Check **Authentication** → **Users** for the email.
   email, and send. Creating the user fires the `on_auth_user_created`
   trigger, which turns the invitation into an admin membership straight away.
   This works with "Allow new users to sign up" off.
-- **Already there:** nothing to send. The next time they sign in, the
-  middleware calls `resolve_pending_invitations()` and the membership is
-  created then.
+- **Already there:** nothing to send. When they sign in,
+  `resolve_pending_invitations()` runs and creates the membership.
+
+The admin page's invite form does this choice for you: it emails new people
+and, for an email that already has an account, records the invitation
+without emailing.
 
 ## 3. They sign in
 
@@ -71,7 +74,9 @@ join public.publications p on p.id = m.publication_id
 where u.email = lower('person@example.com');
 ```
 
-Expect one row with role `admin`. The invitation's `accepted_at` is set.
+Expect one row with role `admin`. The invitation's `accepted_at` is set once
+they have signed in. Until then it is empty, and the admin page lists them
+under "Invited, not signed in yet".
 
 ## Removing an admin
 
