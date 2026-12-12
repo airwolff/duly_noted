@@ -275,6 +275,69 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
     });
   });
 
+  // Audit 2026-12-11 F10: signed-in users get anon's column scope, on their
+  // own publication (A) and on a public one they don't belong to (P).
+  describe('authenticated column scope', () => {
+    const READER_MEETING_COLUMNS =
+      'id, board_id, status, title, meeting_date, summary, duration_seconds, source, youtube_id, ths_hls_url, ths_page_url';
+
+    it('reads the reader columns of meetings in A and P', async () => {
+      for (const t of [a, p]) {
+        const row = await check(
+          memberA
+            .from('meetings')
+            .select(READER_MEETING_COLUMNS)
+            .eq('id', t.publishedMeetingId)
+            .single(),
+        );
+        expect(row.id).toBe(t.publishedMeetingId);
+      }
+    });
+
+    it('cannot read pipeline-internal meeting columns in A or P', async () => {
+      const internal = [
+        'audio_url',
+        'transcript_url',
+        'asr_transcript_id',
+        'last_error',
+        'failed_at',
+        'ths_location_id',
+        'ths_stream_id',
+      ] as const;
+      for (const t of [a, p]) {
+        for (const column of internal) {
+          const { error } = await memberA
+            .from('meetings')
+            .select(column)
+            .eq('id', t.publishedMeetingId);
+          expect(error, `${column} (${t === a ? 'A' : 'P'})`).not.toBeNull();
+        }
+        const star = await memberA.from('meetings').select('*').eq('id', t.publishedMeetingId);
+        expect(star.error).not.toBeNull();
+      }
+    });
+
+    it("cannot read boards' ingestion settings in A or P", async () => {
+      for (const t of [a, p]) {
+        const allowed = await check(
+          memberA.from('boards').select('id, slug, name').eq('id', t.boardId).single(),
+        );
+        expect(allowed.id).toBe(t.boardId);
+        for (const column of ['youtube_channel_id', 'title_pattern', 'ths_location_id'] as const) {
+          const { error } = await memberA.from('boards').select(column).eq('id', t.boardId);
+          expect(error, column).not.toBeNull();
+        }
+      }
+    });
+
+    it('cannot read the scaffold health table (F17)', async () => {
+      for (const client of [memberA, anon]) {
+        const { error } = await client.from('_scaffold_health').select('id').limit(1);
+        expect(error).not.toBeNull();
+      }
+    });
+  });
+
   describe('anon (logged-out visitor)', () => {
     it('sees only the public publication', async () => {
       const rows = await check(
