@@ -145,6 +145,22 @@ jobs:
           DB_TESTS_REQUIRED: '1'
         run: pnpm -F worker exec vitest run src/pipeline/e2e.test.ts
 
+  # Edge Functions run on Deno, outside the pnpm workspace, so the build job
+  # never reaches them. deno check, lint and test for each one (audit
+  # 2026-12-11 F5). Same script as `pnpm functions:check`.
+  edge-functions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Check, lint and test Edge Functions
+        run: bash scripts/check-edge-functions.sh
+
   # B11: every supabase/functions/<name>/ must carry a matching deploy step in
   # deploy-functions.yml. Slice 7's invite-user shipped un-deployed to prod
   # because this was a manual check (CLAUDE.md §6). This job automates it at PR

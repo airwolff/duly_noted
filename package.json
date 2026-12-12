@@ -12,6 +12,7 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
+    "functions:check": "bash scripts/check-edge-functions.sh",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky",
