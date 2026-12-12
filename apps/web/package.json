@@ -15,7 +15,6 @@
   "dependencies": {
     "@duly-noted/db": "workspace:*",
     "@duly-noted/shared": "workspace:*",
-    "@supabase/ssr": "^0.10.2",
     "@supabase/supabase-js": "^2.105.3",
     "hls.js": "^1.7.4",
     "next": "^15.0.3",

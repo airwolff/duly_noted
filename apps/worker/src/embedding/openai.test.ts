@@ -24,7 +24,7 @@ describe('createOpenAIEmbedder', () => {
   it('returns the embeddings array on success', async () => {
     const v1 = dummyVector();
     const v2 = dummyVector().map((x) => x + 0.1);
-    const fetchSpy = vi.fn(async () =>
+    const fetchSpy = vi.fn<typeof fetch>(async () =>
       okJsonResponse({
         data: [
           { index: 0, embedding: v1 },

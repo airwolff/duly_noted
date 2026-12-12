@@ -4,6 +4,15 @@ on:
   push:
     branches: [main]
 
+# One Migrate run at a time. Back-to-back merges used to run `db push` in
+# parallel; the run on the older commit then failed against migrations the
+# newer run had applied and suggested a destructive `migration repair`
+# (run 48640715194, audit 2026-12-11 F4). Queued runs wait instead; if two
+# are queued, GitHub keeps only the newest, which includes every migration.
+concurrency:
+  group: migrate-main
+  cancel-in-progress: false
+
 jobs:
   migrate:
     runs-on: ubuntu-latest

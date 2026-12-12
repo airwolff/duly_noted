@@ -34,12 +34,11 @@ services:
 # Secret values are populated via the Render dashboard after first deploy.
 # Per SPEC.md Stage 1 secrets matrix (Slice 6 update):
 #   - duly-noted-shared: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
-#   - duly-noted-worker: ASR_VENDOR_API_KEY, ASR_WEBHOOK_SECRET, OPENAI_API_KEY
+#   - duly-noted-worker: ASR_VENDOR_API_KEY, ASR_WEBHOOK_SECRET, OPENAI_API_KEY,
+#                        ANTHROPIC_API_KEY, YT_DLP_PROXY_URL
 #   - duly-noted-cron:   YOUTUBE_API_KEY
-# The cron must NOT see ASR_VENDOR_API_KEY or OPENAI_API_KEY; the worker
-# must NOT see YOUTUBE_API_KEY. ANTHROPIC_API_KEY is provisioned via the
-# Render dashboard separately (it is not currently declared in
-# render.yaml — Slice 4 carryover).
+# The cron must NOT see ASR_VENDOR_API_KEY, OPENAI_API_KEY or
+# ANTHROPIC_API_KEY; the worker must NOT see YOUTUBE_API_KEY.
 envVarGroups:
   - name: duly-noted-shared
     envVars:
@@ -54,6 +53,11 @@ envVarGroups:
       - key: ASR_WEBHOOK_SECRET
         sync: false
       - key: OPENAI_API_KEY
+        sync: false
+      # Segmentation and summarization (apps/worker/src/env.ts requires it).
+      # Declared here since audit 2026-12-11 F14; it was set only in the
+      # dashboard before.
+      - key: ANTHROPIC_API_KEY
         sync: false
       # ADR 0019 residential proxy for yt-dlp egress. Worker-only: the cron
       # talks to the YouTube Data API (not blocked) and needs no proxy.

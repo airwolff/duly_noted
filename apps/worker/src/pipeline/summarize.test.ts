@@ -267,7 +267,7 @@ describe('runSummarizationOnce', () => {
     expect(callStructured).toHaveBeenCalledTimes(2);
     const complete = rpcCalls.find((c) => c.fn === 'complete_summarization');
     expect(complete).toBeDefined();
-    expect(complete!.args.p_summary).toBe(inBounds);
+    expect((complete!.args as { p_summary: string }).p_summary).toBe(inBounds);
     expect(updateCalls.some((c) => c.patch.status === 'failed')).toBe(false);
   });
 
