@@ -92,6 +92,29 @@ jobs:
             *) echo "::error::local default table privileges for anon are not cloud's Dxtm (supabase/roles.sql not applied?)"; exit 1 ;;
           esac
 
+      # A SECURITY DEFINER function runs with its owner's rights, so one that
+      # the API roles can call bypasses RLS. Each migration revokes EXECUTE
+      # from public itself (the built-in PUBLIC default can't be revoked per
+      # schema, locally or in cloud; see supabase/roles.sql). This fails the
+      # build if a migration forgets. resolve_pending_invitations is the one
+      # self-scoped exception (root CLAUDE.md §6). Audit 2026-12-11 F13.
+      - name: Check SECURITY DEFINER functions are not callable by API roles
+        run: |
+          exposed="$(psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -Atc \
+            "select p.proname || ' (' || r.rolname || ')'
+               from pg_proc p cross join (values ('anon'), ('authenticated')) r(rolname)
+              where p.pronamespace = 'public'::regnamespace
+                and p.prosecdef
+                and has_function_privilege(r.rolname, p.oid, 'execute')
+                and not (p.proname = 'resolve_pending_invitations' and r.rolname = 'authenticated')
+              order by 1")"
+          if [ -n "$exposed" ]; then
+            echo "::error::SECURITY DEFINER functions executable by an API role:"
+            echo "$exposed"
+            exit 1
+          fi
+          echo "no SECURITY DEFINER function in public is executable by anon or authenticated"
+
       - name: Export local Supabase settings
         run: |
           supabase status -o env > /tmp/supabase.env

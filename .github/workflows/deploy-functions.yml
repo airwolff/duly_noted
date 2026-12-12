@@ -1,17 +1,31 @@
 name: Deploy Edge Functions
 
+# Deploys after Migrate succeeds on main, from the commit Migrate applied,
+# so a function never goes live ahead of the schema it calls. One deploy at
+# a time, so an older commit can't finish last and leave stale code live
+# (audit 2026-12-11 F4). workflow_dispatch redeploys main by hand.
 on:
-  push:
+  workflow_run:
+    workflows: [Migrate]
+    types: [completed]
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-functions-main
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fetchUploadsPlaylistItems, fetchVideoDetails, parseIsoDuration } from './youtube.js';
 
 describe('parseIsoDuration', () => {
@@ -38,7 +38,7 @@ describe('parseIsoDuration', () => {
 });
 
 describe('fetchUploadsPlaylistItems', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>;
+  let fetchSpy: MockInstance<typeof fetch>;
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch');
@@ -231,7 +231,7 @@ describe('fetchUploadsPlaylistItems', () => {
 });
 
 describe('fetchVideoDetails', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>;
+  let fetchSpy: MockInstance<typeof fetch>;
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch');
