@@ -142,7 +142,7 @@ keep the entry — do not delete. The history is the value.
 - Revisit when: Segments table volume grows enough that write amplification is measurable, OR a pass-2 migration touches the segments table for another reason (search columns, membership-aware RLS, soft-delete). Fold the index drop and the corresponding SPEC correction in then.
 
 ## NI-014: Speculative barrel exports in packages/shared segmentation
-- Status: Accepted
+- Status: Resolved (audit 2026-12-11 A20, #54, 2026-12-13): the barrel no longer exports `MARKER_TYPES`, `lookupTToken` or `TTokenInput`, and `Step1Output`/`Step2Output`/`Step3Output` are deleted; `TITLE_MAX_LEN` and `DESCRIPTION_MAX_LEN` stay, consumed by apps/worker/src/pipeline/segment.ts
 - Source: docs/audits/2026-05-09-slice-3-segmentation.md#q7
 - Date accepted: 2026-05-09
 - Scope: packages/shared/src/segmentation/index.ts
