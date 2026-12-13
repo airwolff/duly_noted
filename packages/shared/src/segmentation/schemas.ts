@@ -66,7 +66,6 @@ export const step1OutputSchema = z.object({
   ),
 });
 
-export type Step1Output = z.infer<typeof step1OutputSchema>;
 export type Step1Marker = { marker_type: MarkerType; start_token: string };
 
 // --- Step 2: chapter boundary determination -------------------------------
@@ -83,8 +82,6 @@ export const step2JsonSchema = {
 export const step2OutputSchema = z.object({
   end_token: tTokenSchema,
 });
-
-export type Step2Output = z.infer<typeof step2OutputSchema>;
 
 // --- Step 3: title + description ------------------------------------------
 
@@ -105,5 +102,3 @@ export const step3OutputSchema = z.object({
   title: z.string().min(1).max(TITLE_MAX_LEN),
   description: z.string().min(1).max(DESCRIPTION_MAX_LEN),
 });
-
-export type Step3Output = z.infer<typeof step3OutputSchema>;

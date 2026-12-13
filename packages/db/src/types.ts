@@ -1,7 +1,8 @@
-// Hand-extended Database type covering the Slice 2 schema. This is a
-// deliberate placeholder until the Supabase project is linked locally and
-// `supabase gen types typescript --linked > packages/db/src/types.ts` is wired
-// into the build. When that lands, this file is regenerated wholesale.
+// Hand-maintained Database type for the current public schema: every table,
+// view and RPC the apps call. It is not generated. A migration that changes
+// something the TypeScript code reads or calls updates this file in the same
+// PR. Tables declare `Relationships: []`, so selects that embed a related
+// table (`meetings(boards(...))`) need a cast at the call site.
 
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
@@ -21,7 +22,7 @@ export type MeetingStatus =
   | 'failed';
 
 // meetings.source (CHECK meetings_source_check). ADR 0026.
-export type MeetingSource = 'youtube' | 'ths';
+type MeetingSource = 'youtube' | 'ths';
 
 export interface Database {
   public: {

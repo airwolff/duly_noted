@@ -1,8 +1,7 @@
-export { MARKER_TYPES } from './taxonomy.js';
 export type { MarkerType } from './taxonomy.js';
 
-export { buildTTokenInput, lookupTToken, parseTTokenIndex, validateTTokens } from './t-tokens.js';
-export type { Utterance, TTokenInput } from './t-tokens.js';
+export { buildTTokenInput, parseTTokenIndex, validateTTokens } from './t-tokens.js';
+export type { Utterance } from './t-tokens.js';
 
 export {
   TITLE_MAX_LEN,
@@ -16,6 +15,6 @@ export {
   step3JsonSchema,
   step3OutputSchema,
 } from './schemas.js';
-export type { Step1Output, Step1Marker, Step2Output, Step3Output } from './schemas.js';
+export type { Step1Marker } from './schemas.js';
 
 export { STEP_1_SYSTEM_PROMPT, STEP_2_SYSTEM_PROMPT, STEP_3_SYSTEM_PROMPT } from './prompts.js';

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { thsChunklistUrlSchema } from './urls.js';
 
 function lines(text: string): string[] {
   return text
@@ -17,7 +18,8 @@ function assertM3u8(all: string[], kind: string): void {
  * Return the absolute URL of the first variant in a master playlist. THS
  * serves one muxed rendition, so the first is the only one. Its name
  * (`chunklist_w<token>.m3u8`) carries a per-session token, which is why the
- * master, not this URL, is what gets stored.
+ * master, not this URL, is what gets stored. A variant that resolves off the
+ * THS CDN, or to anything but an `.m3u8` under the master's VOD path, throws.
  */
 export function parseMasterPlaylist(text: string, masterUrl: string): string {
   const all = lines(text);
@@ -27,7 +29,14 @@ export function parseMasterPlaylist(text: string, masterUrl: string): string {
   if (!uri || uri.startsWith('#')) {
     throw new Error('THS master playlist has no variant stream');
   }
-  return new URL(uri, masterUrl).toString();
+  const resolved = new URL(uri, masterUrl).toString();
+  const parsed = thsChunklistUrlSchema.safeParse(resolved);
+  if (!parsed.success) {
+    throw new Error(
+      `THS master playlist variant is not a THS chunklist URL: ${resolved.slice(0, 200)}`,
+    );
+  }
+  return parsed.data;
 }
 
 const segmentDurationSchema = z.number().finite().positive();
