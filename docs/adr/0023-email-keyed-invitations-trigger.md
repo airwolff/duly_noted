@@ -304,3 +304,16 @@ memberships WHERE user_id = auth.uid())` subquery costly, migrating
   second terminal state beside accepted. It is refused once the invitee
   has signed in since being invited; removing such members stays in
   Backlog B4b. SPEC.md §Stage 7 has the current behavior.
+
+## Amendment (2026-12-14, second re-audit Q1)
+
+- **An invitation gives access until it is cancelled.** An existing
+  account's invitation now applies at its next sign-in however late;
+  `resolve_pending_invitations()` no longer checks `expires_at`
+  (migration `20261214180000`). That matches a new account, which has
+  always kept the trigger's membership past expiry. `expires_at` now
+  only stops a duplicate invite counting as pending. The admin page
+  drops its "Link expires" column, since the email link's real lifetime
+  is Supabase's, not `expires_at`. Cancel is refused only when the
+  invitee has accepted, or has signed in since the invitation and holds
+  a membership in its publication.
