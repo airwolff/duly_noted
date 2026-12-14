@@ -5,7 +5,7 @@
 // (rewriteRelativeImportExtensions). External imports must be
 // Deno-compatible and mapped in supabase/functions/search/deno.json.
 export { EMBEDDING_MODEL, EMBEDDING_DIMENSIONS } from './constants.ts';
-export { buildEmbeddingInput } from './inputs.ts';
+export { buildEmbeddingInput, EMBEDDING_INPUT_MAX_CHARS } from './inputs.ts';
 export type { EmbeddingInputFields } from './inputs.ts';
 export { openaiEmbeddingResponseSchema } from './schemas.ts';
 export type { OpenAIEmbeddingResponse } from './schemas.ts';

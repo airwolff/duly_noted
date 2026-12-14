@@ -157,6 +157,38 @@ describe('runSegmentationOnce', () => {
     );
   });
 
+  it('sends the full chapter text without T-tokens as transcript_text, keeping the excerpt', async () => {
+    const long = 'word '.repeat(200).trim();
+    const transcriptJson = JSON.stringify({
+      utterances: [
+        { start: 0, end: 3000, text: long, speaker: 'A' },
+        { start: 3000, end: 6000, text: long, speaker: 'B' },
+        { start: 6000, end: 9000, text: 'Closing.' },
+      ],
+    });
+    const { client, rpcCalls } = makeStubClient({
+      claimRow: { id: 'meeting-1', transcript_url: 'm/t.json', duration_seconds: 600 },
+      transcriptJson,
+    });
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }] })
+      .mockResolvedValueOnce({ end_token: '[T2]' })
+      .mockResolvedValueOnce({ title: 'Item', description: 'Desc.' });
+    await runSegmentationOnce({ supabase: client, callStructured });
+    const args = rpcCalls.find((c) => c.fn === 'complete_segmentation')!.args as {
+      p_segments: Record<string, unknown>[];
+    };
+    const seg = args.p_segments[0]!;
+    const expected = `A: ${long}\nB: ${long}\nClosing.`;
+    expect(seg.transcript_text).toBe(expected);
+    expect(String(seg.transcript_text)).not.toMatch(/\[T\d+\]/);
+    expect((seg.transcript_text as string).length).toBeGreaterThan(500);
+    expect(seg.transcript_excerpt).toBe(
+      `[T0] A: ${long}\n[T1] B: ${long}\n[T2] Closing.`.slice(0, 500),
+    );
+  });
+
   it('marks failed when the transcript has no utterances', async () => {
     const { client, updateCalls, rpcCalls } = makeStubClient({
       claimRow: {

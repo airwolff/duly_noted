@@ -273,7 +273,7 @@ describe.skipIf(env === null)('pipeline end to end (B7)', () => {
     expect(row).toMatchObject({ status: 'published', summary: SUMMARY, last_error: null });
     const stored = await admin
       .from('segments')
-      .select('title, start_time_seconds, end_time_seconds, embedding')
+      .select('title, start_time_seconds, end_time_seconds, embedding, transcript_text')
       .eq('meeting_id', meetingId);
     expect(stored.error).toBeNull();
     expect(stored.data).toHaveLength(1);
@@ -283,6 +283,12 @@ describe.skipIf(env === null)('pipeline end to end (B7)', () => {
       end_time_seconds: 20,
     });
     expect(stored.data?.[0]?.embedding).not.toBeNull();
+    // The new RPC keys round-trip: complete_segmentation stored the full text.
+    for (const segment of stored.data ?? []) {
+      expect(segment.transcript_text).not.toBeNull();
+      expect(segment.transcript_text).toContain('send it to town meeting');
+      expect(segment.transcript_text).not.toMatch(/\[T\d+\]/);
+    }
 
     // 4. A logged-out reader sees the meeting and its segment, and search
     //    finds it, through RLS and anon's column grants.

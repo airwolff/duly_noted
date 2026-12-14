@@ -9,6 +9,7 @@ import {
   TITLE_MAX_LEN,
   buildTTokenInput,
   parseTTokenIndex,
+  utteranceLine,
   step1JsonSchema,
   step1OutputSchema,
   step2JsonSchema,
@@ -89,6 +90,7 @@ interface SegmentRow {
   start_time_seconds: number;
   end_time_seconds: number;
   transcript_excerpt: string;
+  transcript_text: string;
 }
 
 function tIndex(token: string): number {
@@ -320,6 +322,10 @@ async function generateTitlesAndDescriptions(
       start_time_seconds: startSec,
       end_time_seconds: endSec,
       transcript_excerpt: excerpt,
+      transcript_text: utterances
+        .slice(startIdx, endIdx + 1)
+        .map(utteranceLine)
+        .join('\n'),
     });
   }
   return segments;
