@@ -25,9 +25,12 @@ Next.js / Cloudflare Pages surface.
   slugs are additive, not replacements.
 - Reader routes are readable without a session when the publication has
   `public_read = true` (ADR 0024); RLS is what decides, not the
-  middleware. Auth routes (`/login`, `/auth/callback`) and Next.js asset
-  paths sit outside the gate as well. Admin routes are the surface the
-  middleware actually gates.
+  middleware. Auth routes sit outside the gate as well: `/login`,
+  `/auth/callback`, and `POST /auth/signout`, which clears the session.
+  `/account/password` (set or change a password, ADR 0028) gates itself:
+  its server component redirects to `/login?redirectTo=…` when there is
+  no session. Next.js asset paths are outside the gate too. Admin routes
+  are the surface the middleware actually gates.
 - Admin routes live under `/{publication.slug}/admin/*`. They require
   both an authenticated session (enforced by middleware) and an admin
   role membership for the requested publication (enforced by the page's
@@ -55,11 +58,14 @@ Next.js / Cloudflare Pages surface.
   must include a `ƒ Middleware` line, and
   `.next/server/middleware-manifest.json` must have a non-empty
   `middleware` key. An empty `middleware: {}` means it is not wired up.
-- Middleware additionally calls `resolve_pending_invitations()` on
-  session establishment (Slice 7+). The RPC is idempotent and no-ops
-  for users with no matching open invitations; the call adds one
-  round-trip on session-cookie-refresh transitions and is acceptable at
-  v1 volume.
+- Invitations are accepted at sign-in. `/auth/callback` (email links),
+  `/login` after `signInWithPassword`, and `AuthHashHandler` (invite and
+  recovery links) each call `resolve_pending_invitations()` once the
+  session exists; it creates any missing membership and marks the
+  invitation accepted (SPEC.md §"Slice 7 schema deltas"). Middleware
+  also calls it when the session cookie rotates, about once per token
+  refresh. The RPC is idempotent and no-ops for users with no open
+  invitations. Each call site logs an error and never blocks sign-in.
 - Do not duplicate the auth check inside individual pages or layouts.
   The middleware is the single gate for admin routes. Reader pages must
   not assume an authenticated session — they query and render whatever
@@ -190,9 +196,9 @@ behind the same `MeetingPlayer` context, so agenda `PlayButton`s and search
 
 <!-- The public reader surface was listed here as a locked "do not build"
      until 2026-08-08. ADR 0024 reverses that with a per-publication
-     opt-in flag defaulting to false. -->
+     opt-in flag defaulting to false. Search UI was listed until
+     2026-12; Slice 6 shipped it (SPEC.md Stage 9). -->
 
-- Search UI. Slice 6.
 - Admin UI for member list view, role changes, member removal,
   revoke/resend invitations, audit log of past invitations, operator
   review. The Slice 7 admin surface ships only an invite form and a

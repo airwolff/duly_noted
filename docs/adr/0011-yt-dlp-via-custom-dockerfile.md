@@ -42,3 +42,12 @@ commits.
 - Cold start builds are slower than a no-Dockerfile worker; acceptable
   on Render Starter where rebuilds are infrequent.
 - Revisit: when Render base-image build time becomes a constraint.
+
+## Amendment (2026-12-14, audit 2026-12-11 Q10)
+
+ffmpeg is not pinned. The Dockerfile builds on the `node:24-bookworm-slim`
+tag, not a digest, and installs Debian's `ffmpeg` package without a
+version, so a rebuild can pick up Debian point releases of both. Only
+yt-dlp (and Deno, ADR 0019) are pinned by build arg. The Debian-package
+design stands; pin the image by digest if a point release ever breaks
+extraction.
