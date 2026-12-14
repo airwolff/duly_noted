@@ -47,6 +47,11 @@ const invalidBodies: Array<[string, unknown]> = [
   ['a non-integer match_count', { query: 'budget', match_count: 1.5 }],
   ['a zero match_count', { query: 'budget', match_count: 0 }],
   ['a match_count over the cap', { query: 'budget', match_count: MAX_MATCH_COUNT + 1 }],
+  ['board without town', { query: 'budget', board: 'select-board' }],
+  ['from after to', { query: 'budget', from: '2026-12-31', to: '2026-01-01' }],
+  ['an unknown type', { query: 'budget', types: ['BOGUS'] }],
+  ['a malformed date', { query: 'budget', from: '2026-1-1' }],
+  ['an empty types array', { query: 'budget', types: [] }],
 ];
 for (const [label, body] of invalidBodies) {
   Deno.test(`400 for ${label}, before any vendor call`, async () => {
@@ -80,6 +85,42 @@ Deno.test('valid query runs search_segments as the caller', async () => {
   const args = rpc.args as Record<string, unknown>;
   strictEqual(args.query_text, 'budget');
   strictEqual(args.match_count, DEFAULT_MATCH_COUNT);
+});
+
+Deno.test('passes filters to search_segments', async () => {
+  const { db, handler } = setup();
+  const res = await handler(
+    jsonRequest(
+      {
+        query: 'budget',
+        town: 'alpha',
+        board: 'select-board',
+        from: '2026-01-01',
+        to: '2026-12-31',
+        types: ['VOTE'],
+      },
+      AUTH,
+    ),
+  );
+  strictEqual(res.status, 200);
+  const args = db.rpcs[0]!.args as Record<string, unknown>;
+  deepStrictEqual(args, {
+    query_text: 'budget',
+    query_embedding: args.query_embedding,
+    match_count: DEFAULT_MATCH_COUNT,
+    p_town_slug: 'alpha',
+    p_board_slug: 'select-board',
+    p_date_from: '2026-01-01',
+    p_date_to: '2026-12-31',
+    p_marker_types: ['VOTE'],
+  });
+});
+
+Deno.test('omits filter args when none are given', async () => {
+  const { db, handler } = setup();
+  await handler(jsonRequest({ query: 'budget' }, AUTH));
+  const args = db.rpcs[0]!.args as Record<string, unknown>;
+  deepStrictEqual(Object.keys(args).sort(), ['match_count', 'query_embedding', 'query_text']);
 });
 
 Deno.test('502 when the embedding has the wrong length', async () => {
