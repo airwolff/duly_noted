@@ -57,7 +57,7 @@ describe('buildEmbeddingInput', () => {
       transcript_excerpt: 'x',
       transcript_text: 'y'.repeat(50_000),
     });
-    expect(EMBEDDING_INPUT_MAX_CHARS).toBe(30_000);
-    expect(input.length).toBe(30_000);
+    expect(EMBEDDING_INPUT_MAX_CHARS).toBe(24_000);
+    expect(input.length).toBe(24_000);
   });
 });

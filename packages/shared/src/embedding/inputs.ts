@@ -1,4 +1,4 @@
-export const EMBEDDING_INPUT_MAX_CHARS = 30_000;
+export const EMBEDDING_INPUT_MAX_CHARS = 24_000;
 
 export interface EmbeddingInputFields {
   title: string;
