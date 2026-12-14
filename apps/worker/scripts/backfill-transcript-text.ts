@@ -7,8 +7,15 @@ import { backfillMeeting } from '../src/pipeline/backfill-transcript-text.js';
 /**
  * One-off backfill: writes segments.transcript_text (the full agenda-item
  * text) and re-embeds each segment, for every published meeting. Writes only
- * transcript_text and embedding, never status. Safe to re-run. One embed
- * call per meeting.
+ * transcript_text and embedding, never status. One embed call per meeting.
+ *
+ * Fills only segments whose transcript_text is null, so rows written by the
+ * segmentation worker (exact text) are never overwritten, and a fully filled
+ * meeting makes no embedding call. Re-running is safe and fills only nulls.
+ *
+ * The text is an approximation: segments store whole-second bounds, so
+ * spanText keeps the utterances whose start time falls in [startSec, endSec)
+ * with endSec ceil'd, which can include or drop one boundary utterance (±1).
  *
  * A failure on one meeting is logged and counted, and the run continues with
  * the next meeting; the process exits 1 at the end if any meeting failed.

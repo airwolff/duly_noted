@@ -10,10 +10,13 @@ export interface BackfillDeps {
 }
 
 /**
- * Writes segments.transcript_text and re-embeds every segment of one
- * published meeting with a single embed call. Writes only transcript_text
- * and embedding, never status, so re-running is harmless. A meeting with no
- * segments is skipped.
+ * Writes segments.transcript_text and re-embeds the segments of one
+ * published meeting that do not have it yet, with a single embed call. Rows
+ * whose transcript_text is already set (exact text from the segmentation
+ * worker) are left untouched. Writes only transcript_text and embedding,
+ * never status, so re-running is harmless. A meeting with no segments, or
+ * with every segment already filled, is skipped without an embedding call.
+ * Returns the number of segments filled.
  */
 export async function backfillMeeting(
   deps: BackfillDeps,
@@ -22,13 +25,15 @@ export async function backfillMeeting(
   const { supabase, embed, utterances } = deps;
   const { data, error } = await supabase
     .from('segments')
-    .select('id, title, description, transcript_excerpt, start_time_seconds, end_time_seconds')
+    .select(
+      'id, title, description, transcript_excerpt, transcript_text, start_time_seconds, end_time_seconds',
+    )
     .eq('meeting_id', meetingId)
     .order('start_time_seconds', { ascending: true });
   if (error) {
     throw new Error(`segments fetch failed for meeting ${meetingId}: ${error.message}`);
   }
-  const segments = data ?? [];
+  const segments = (data ?? []).filter((s) => s.transcript_text === null);
   if (segments.length === 0) return { segments: 0 };
 
   const texts = segments.map((s) => spanText(utterances, s.start_time_seconds, s.end_time_seconds));

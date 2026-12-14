@@ -16,6 +16,7 @@ const segs = [0, 1, 2].map((i) => ({
   title: `T${i}`,
   description: `D${i}`,
   transcript_excerpt: `E${i}`,
+  transcript_text: null as string | null,
   start_time_seconds: i * 3,
   end_time_seconds: i * 3 + 3,
 }));
@@ -62,6 +63,27 @@ describe('backfillMeeting', () => {
       segs.map(() => ({ embedding: '[0.1,0.2]' })),
     );
     expect(updates.every((u) => !('status' in u.patch))).toBe(true);
+  });
+
+  it('leaves a segment that already has transcript_text untouched and does not re-embed it', async () => {
+    const filled = { ...segs[1]!, transcript_text: 'Exact text from the new worker.' };
+    const { client, updates } = stub([segs[0]!, filled, segs[2]!]);
+    const embed = vi.fn<CallEmbedder>(async (inputs) => inputs.map(() => [0.1, 0.2]));
+    const out = await backfillMeeting({ supabase: client, embed, utterances }, 'm1');
+    expect(out).toEqual({ segments: 2 });
+    expect(updates.map((u) => u.id)).toEqual(['s0', 's2', 's0', 's2']);
+    expect(updates.some((u) => u.id === 's1')).toBe(false);
+    expect(embed).toHaveBeenCalledTimes(1);
+    expect(embed.mock.calls[0]![0]).toHaveLength(2);
+  });
+
+  it('makes no embedding call for a fully filled meeting', async () => {
+    const { client, updates } = stub(segs.map((s) => ({ ...s, transcript_text: 'Exact.' })));
+    const embed = vi.fn<CallEmbedder>();
+    const out = await backfillMeeting({ supabase: client, embed, utterances }, 'm1');
+    expect(out).toEqual({ segments: 0 });
+    expect(embed).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
   });
 
   it('skips a meeting with no segments', async () => {
