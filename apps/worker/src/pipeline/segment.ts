@@ -1,4 +1,4 @@
-import { z, ZodError } from 'zod';
+import { ZodError } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json } from '@duly-noted/db';
 import {
@@ -23,6 +23,7 @@ import {
 } from '@duly-noted/shared';
 import type { CallStructured } from './anthropic.js';
 import { failRun, type FailOutcome } from './fail.js';
+import { downloadTranscript } from './transcript.js';
 import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
 
 // Output caps per call. Adaptive thinking (anthropic.ts) shares each cap
@@ -47,24 +48,11 @@ const STEP_3_MAX_TOKENS = 8192;
  * retries internally; an exception escaping it is terminal.
  */
 
-const BUCKET = 'meeting-artifacts';
-
 // ~24K chars ≈ ~6K effective input tokens after Opus 4.7 tokenizer inflation
 // (~35% per SPEC §Stage 4). Below ADR 0014's 8K-token target with margin.
 const CHUNK_MAX_CHARS = 24_000;
 
 const TRANSCRIPT_EXCERPT_MAX_LEN = 500;
-
-const utteranceSchema = z.object({
-  start: z.number().nonnegative(),
-  end: z.number().nonnegative(),
-  text: z.string(),
-  speaker: z.union([z.string(), z.null()]).optional(),
-});
-
-const transcriptArtifactSchema = z.object({
-  utterances: z.array(utteranceSchema),
-});
 
 export type SegmentOutcome =
   | { kind: 'idle' }
@@ -160,28 +148,6 @@ async function claimSegmentingMeeting(
     throw new Error('claim_segmenting_meeting RPC returned empty row in non-empty data array');
   }
   return row;
-}
-
-async function downloadTranscript(
-  supabase: SupabaseClient<Database>,
-  storagePath: string,
-): Promise<Utterance[]> {
-  const { data, error } = await supabase.storage.from(BUCKET).download(storagePath);
-  if (error || !data) {
-    throw new Error(`storage download failed for ${storagePath}: ${error?.message ?? 'no data'}`);
-  }
-  const text = await data.text();
-  const json: unknown = JSON.parse(text);
-  const parsed = transcriptArtifactSchema.parse(json);
-  if (parsed.utterances.length === 0) {
-    throw new Error('transcript has no utterances');
-  }
-  return parsed.utterances.map((u) => ({
-    start: u.start,
-    end: u.end,
-    text: u.text,
-    speaker: u.speaker ?? undefined,
-  }));
 }
 
 async function extractMarkers(

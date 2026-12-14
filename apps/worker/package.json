@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",
     "lint": "eslint src scripts",
     "test": "vitest run",
-    "backfill:embeddings": "tsx --env-file=.env.local scripts/backfill-embeddings.ts"
+    "backfill:embeddings": "tsx --env-file=.env.local scripts/backfill-embeddings.ts",
+    "backfill:transcript-text": "tsx --env-file=.env.local scripts/backfill-transcript-text.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.95.1",
