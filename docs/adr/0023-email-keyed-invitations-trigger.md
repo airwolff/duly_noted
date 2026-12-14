@@ -292,3 +292,15 @@ memberships WHERE user_id = auth.uid())` subquery costly, migrating
   signs in, from `/auth/callback`, password sign-in and `AuthHashHandler`
   as well as the middleware. SPEC.md §"Slice 7 schema deltas" has the
   current behavior.
+
+## Amendment (2026-12-14, audit 2026-12-14 Q3)
+
+- **Cancelled invitations.** An invitation not yet signed into can be
+  cancelled from the admin members page, through the `cancel-invitation`
+  Edge Function and `public.cancel_invitation()` (migration
+  `20261214120000`). Cancelling revokes the invitation, removes the
+  membership the trigger created, and deletes the account if it has
+  never signed in and has nothing else attached. It is the lifecycle's
+  second terminal state beside accepted. It is refused once the invitee
+  has signed in since being invited; removing such members stays in
+  Backlog B4b. SPEC.md §Stage 7 has the current behavior.

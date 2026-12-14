@@ -57,3 +57,7 @@ verify_jwt = false
 
 [functions.invite-user]
 verify_jwt = true
+
+# User-facing (admin members page), so the gateway verifies the JWT.
+[functions.cancel-invitation]
+verify_jwt = true

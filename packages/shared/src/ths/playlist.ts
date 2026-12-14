@@ -19,7 +19,7 @@ function assertM3u8(all: string[], kind: string): void {
  * serves one muxed rendition, so the first is the only one. Its name
  * (`chunklist_w<token>.m3u8`) carries a per-session token, which is why the
  * master, not this URL, is what gets stored. A variant that resolves off the
- * THS CDN, or to anything but an `.m3u8` under the master's VOD path, throws.
+ * THS CDN, or to anything but an `.m3u8` with the THS VOD path shape, throws.
  */
 export function parseMasterPlaylist(text: string, masterUrl: string): string {
   const all = lines(text);

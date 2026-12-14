@@ -34,8 +34,10 @@ Next.js / Cloudflare Pages surface.
 - Admin routes live under `/{publication.slug}/admin/*`. They require
   both an authenticated session (enforced by middleware) and an admin
   role membership for the requested publication (enforced by the page's
-  server component; see §3). At Slice 7, only `/{publication.slug}/admin/members`
-  ships. Other admin surfaces stay in Backlog B4.
+  server component; see §3). Only `/{publication.slug}/admin/members`
+  ships: the invite form, the list of invitations not signed in yet, and
+  Cancel invitation (audit 2026-12-14 Q3). Other admin surfaces stay in
+  Backlog B4.
 
 ## 3. Auth gate
 
@@ -95,8 +97,9 @@ publication_id = $? AND role = 'admin'`. RLS on the underlying
   POST for the invite form, with no request ever reaching the Edge
   Function. The Slice 7 invite form was rewritten as a client
   component that fetches the `invite-user` Edge Function directly;
-  use that pattern (`apps/web/src/app/[publication]/admin/members/invite-form.tsx`)
-  for any future admin mutation. After a successful mutation, call
+  use that pattern (`apps/web/src/app/[publication]/admin/members/invite-form.tsx`,
+  and `cancel-invitation-button.tsx` beside it) for any future admin
+  mutation. After a successful mutation, call
   `useRouter().refresh()` from `next/navigation` to re-render the
   parent server component and pick up the new DB state.
 - Supabase Edge Functions called directly from the browser must handle
@@ -199,10 +202,12 @@ behind the same `MeetingPlayer` context, so agenda `PlayButton`s and search
      opt-in flag defaulting to false. Search UI was listed until
      2026-12; Slice 6 shipped it (SPEC.md Stage 9). -->
 
-- Admin UI for member list view, role changes, member removal,
-  revoke/resend invitations, audit log of past invitations, operator
-  review. The Slice 7 admin surface ships only an invite form and a
-  pending-invitations list view under `/{publication.slug}/admin/members`;
-  other admin operations stay in Backlog B4.
+- Admin UI for member list view, role changes, removal of members who
+  have signed in, resend invitations, audit log of past invitations,
+  operator review. The admin surface ships only an invite form, the
+  list of invitations not signed in yet, and Cancel invitation (a
+  ratified B4b expansion, audit 2026-12-14 Q3) under
+  `/{publication.slug}/admin/members`; other admin operations stay in
+  Backlog B4.
 - Client-side state management libraries (Redux, Zustand). React state
   and URL state are sufficient at the v1 page surface.

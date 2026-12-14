@@ -39,7 +39,7 @@ export const thsHlsUrlSchema = z
 
 /**
  * The variant (chunklist) playlist a master points to, once resolved against
- * the master URL: the same CDN host and VOD path, ending `.m3u8`. It is
+ * the master URL: the same CDN host and VOD path shape, ending `.m3u8`. It is
  * fetched, never stored, but is still scraped input, so it is checked before
  * the request (root CLAUDE.md §6; audit 2026-12-11 F11).
  */

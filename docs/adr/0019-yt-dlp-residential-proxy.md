@@ -69,7 +69,7 @@ Two statements above no longer match production:
   minted on one exit IP 403s when fetched from another. `YT_DLP_PROXY_URL`
   pins one exit for the whole yt-dlp run with `-session-<id>` and
   `-country-us` username suffixes, and the worker starts each attempt on
-  a fresh session, retrying a blocked attempt up to 3 times
+  a fresh session, making up to 3 attempts in all
   (`apps/worker/src/pipeline/extract.ts`).
 - **Why Deno is in the image.** It isn't Edge-Function tooling. yt-dlp's
   YouTube extractor needs a JavaScript runtime and enables only Deno by
