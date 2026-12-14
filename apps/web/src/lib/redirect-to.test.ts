@@ -52,6 +52,26 @@ describe('sanitizeRedirectTo', () => {
     expect(sanitizeRedirectTo(payload)).toBe('/');
   });
 
+  // Audit 2026-12-14 F1: dot segments normalize away, leaving a pathname
+  // that starts with "//", which browsers read as protocol-relative.
+  it.each([
+    ['parent segment', '/..//evil.com'],
+    ['current segment', '/.//evil.com'],
+    ['segment then parent', '/a/..//evil.com'],
+    ['encoded parent segment', '/%2e%2e//evil.com'],
+    ['encoded current segment', '/%2e//evil.com'],
+  ])('rejects the %s variant', (_label, payload) => {
+    expect(sanitizeRedirectTo(payload)).toBe('/');
+  });
+
+  it('rejects the decoded form of a dot-segment payload', () => {
+    expect(sanitizeRedirectTo(new URLSearchParams('r=%2F..%2F%2Fevil.com').get('r'))).toBe('/');
+  });
+
+  it('still normalizes harmless dot segments to a same-origin path', () => {
+    expect(sanitizeRedirectTo('/a/../demo')).toBe('/demo');
+  });
+
   it('rejects the decoded form of %5C and %09 payloads', () => {
     // URLSearchParams.get() decodes before the value reaches us.
     expect(sanitizeRedirectTo(new URLSearchParams('r=%2F%5Cevil.com').get('r'))).toBe('/');
