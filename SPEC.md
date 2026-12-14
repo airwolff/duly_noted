@@ -1077,7 +1077,7 @@ The `search_segments` RPC runs as the caller's role, so the membership-aware RLS
 
 **Out of scope at Slice 6.**
 
-- Faceted filters by `marker_type` (no chips). Defer until query-log data motivates the surface.
+- Per-value facet counts and filter chips. Plain filters (town, board, date range, item type) shipped 2026-12-14 (ADR 0021 amendment).
 - Autocomplete / typeahead.
 - `ts_headline`-driven snippet highlighting beyond basic substring rendering.
 - Embedded search bar in list pages — standalone route only.
