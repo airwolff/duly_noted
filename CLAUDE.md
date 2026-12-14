@@ -195,7 +195,7 @@ If a request asks for any of the following, stop and confirm before proceeding. 
 - AssemblyAI premium add-ons: `auto_chapters`, `sentiment_analysis`, `content_safety`, `iab_categories`, `entity_detection`, vendor-side `summarization`. Segmentation and summarization run on our own LLM pipeline.
 - Webhook receivers in `apps/web`. All vendor webhooks land at Supabase Edge Functions.
 - Automatic retry of `failed` meetings. Manual reset only.
-- Faceted filters on the search route, autocomplete, `ts_headline`-driven snippet highlighting, multi-page search pagination beyond a "show more" affordance. All deferred enhancements per ADR 0021's scope.
+- Faceted filters with per-value counts on the search route, autocomplete, `ts_headline`-driven snippet highlighting, multi-page search pagination beyond a "show more" affordance. All deferred enhancements per ADR 0021's scope. Plain filters (town, board, date range, item type) shipped 2026-12 per ADR 0021's amendment.
 
 Tenant-readiness in the schema does not mean tenant onboarding flows. The Slice 7 invitation form at `/{publication.slug}/admin/members` ships an admin surface for adding members to the configured single tenant; this is the minimum operational autonomy for the publication operator and is not the same as multi-tenant provisioning. Cancel invitation joined it as a ratified B4b expansion (audit 2026-12-14 Q3). Do not build admin tooling for a second tenant, and do not extend the admin surface beyond invite + pending list + cancel invitation without ratifying scope against the narrowed Backlog B4.
 

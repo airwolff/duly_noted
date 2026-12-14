@@ -54,6 +54,14 @@ The lexical-arm dimension choice of native 1536 (rather than Matryoshka truncati
 - A second tenant onboards AND that tenant's corpus is materially larger than the first (cross-tenant search remains out of scope).
 - ParadeDB ships a native in-Supabase extension path (eliminating the RLS-on-replica problem). Reconsider on that announcement.
 
+## Amendment (2026-12-14)
+
+Search now indexes the full transcript and accepts plain filters.
+
+- **Full-text indexing.** `segments.transcript_text` (nullable) holds each agenda item's full utterance text. `search_tsv` weights it C, falling back to `transcript_excerpt` where null. The embedding input is `title + description + (transcript_text ?? transcript_excerpt)`, capped at 24,000 characters. Published meetings were filled by the one-off `backfill:transcript-text` script, which also re-embeds them.
+- **Filters.** `search_segments` takes optional `p_town_slug`, `p_board_slug`, `p_date_from`, `p_date_to` (inclusive) and `p_marker_types`, applied inside both arms before the top-N cut. It stays SECURITY INVOKER; the 0.75 cut-off and RRF are unchanged. The `search` Edge Function and the search page expose them as `town`, `board`, `from`, `to` and `types`.
+- **Still deferred.** Per-value counts (true facets), autocomplete, `ts_headline` snippets, and pagination beyond "Show more".
+
 ## Alternatives considered
 
 - **S4 ParadeDB via logical replication.** Rejected: loses RLS gating that Slice 5 built, and the membership boundary is the system's only tenant-isolation mechanism. Reimplementing it on a replica is a regression of foundational work.
