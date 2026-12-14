@@ -53,7 +53,7 @@ most likely to be wrong.
 **Size:** one row plus ten minutes of clicking. **Blocked on:** a decision about whether the demo
 goes public at all.
 
-## 3. Retry the one uncharacterized failure
+## 3. ~~Retry the one uncharacterized failure~~ — done 2026-12-14
 
 Meeting `17ca2eb0-174a-4b02-9483-8875f7f6be59` (`aUOt_cjYKpk`, Select Board - April 13 2026) is the
 only `failed` row that isn't a pre-proxy yt-dlp bot-detection error:
@@ -68,8 +68,10 @@ row has not been retried. It is still `failed`. Reset it to the stage that faile
 has not paid ASR, so a retry costs ~$1.70 if it runs the whole way, less if it fails again at
 upload.
 
-**Size:** one command plus a poll. **Blocked on:** resuming the worker (paid credits, so it's the
-user's call).
+**Done 2026-12-14.** Reset to `pending`, and it published at 16:01 UTC with all 27 segments
+embedded, so #27 fixed the upload. It was also the first meeting with adaptive thinking on. It
+cost $0.64 at Anthropic and $0.34 at AssemblyAI (1.47 hr): $0.98 for 88 minutes, about $0.67 per
+meeting-hour. SPEC.md's Stage 2 and Stage 4 cost notes have the numbers.
 
 ## 3a. Town Hall Streams ingestion (Thomaston, Union, Searsport) — in progress
 
@@ -179,10 +181,12 @@ Neither is scheduled. Both are recorded with numbers so the decision can be made
 re-deriving them.
 
 - **Drain the yt-dlp backlog.** 25 real Select Board meetings back to May 2025, 33.1 hours,
-  **~$1.70 each / ~$43 for all**. They failed only because the ADR 0019 proxy wasn't live; they
+  **~$22 for all** at the measured $0.67 per meeting-hour (2026-12-14; the earlier estimate was
+  ~$1.70 each, ~$43). They failed only because the ADR 0019 proxy wasn't live; they
   would very likely succeed now. 5 published meetings demos the pipeline — a year of archive demos
   the product, and search is thin at 5. Exceeds the user's own 5-meeting cap.
-- **Add a second town.** ~$1.10–1.55/meeting → **~$4.40–6.20 for four, ~$5.50–7.75 for five**
+- **Add a second town.** ~$1.10–1.55/meeting estimated; the 2026-12-14 measurement (~$0.67 per
+  meeting-hour, so ~$1.35 for a two-hour meeting) sits inside that range → **~$4.40–6.20 for four, ~$5.50–7.75 for five**
   against a $8 budget. Config only: a `towns` row plus a `boards` row with a channel ID,
   `title_pattern`, and `min_duration_seconds` — no migration, no deploy. A second _town_ under
   `demo` is not a second tenant, so root `CLAUDE.md` §7 doesn't bar it. Expect

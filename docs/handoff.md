@@ -22,14 +22,16 @@ and the tree is clean.
 
 - **Worker:** running (Andy resumed it 2026-12-10), with nothing `pending` to claim.
 - **Cron:** suspended (THS paused until a buyer is interested), so nothing new is discovered.
-- **Last activity:** the newest meeting row is from 2026-10-31.
+- **Last activity:** `17ca2eb0` published 2026-12-14 16:01 UTC (below). The newest meeting row
+  is from 2026-10-31.
 
-**The next real step is Andy's call, and it costs money:** process one meeting.
+**Measured cost, the first meeting with adaptive thinking (#52):** `17ca2eb0` (88 min) cost $0.64
+at Anthropic and $0.34 at AssemblyAI (1.47 hr), $0.98 in all. That's about $0.67 per
+meeting-hour, under the old ~$1.70-plus-thinking estimate. SPEC.md's Stage 2 and Stage 4 cost
+notes and `docs/sprint.md` carry it. #27 also proved out: the upload that failed in May went
+through.
 
-- It would measure the real Anthropic cost of adaptive thinking (#52), which is still unmeasured.
-- It would also check that #27 fixed the oversized-upload failure.
-- The candidate is `17ca2eb0-174a-4b02-9483-8875f7f6be59` (sprint item 3). It costs about $1.70
-  plus adaptive thinking's estimated $0.50–2 (see Next steps).
+**Nothing is pending.** Every next step is a spending decision for Andy (Next steps).
 
 ## What happened this session (2026-12-14)
 
@@ -92,7 +94,7 @@ and the tree is clean.
 
 ## Live state (cloud, queried 2026-12-14)
 
-**Counts:** 10 `published`, 36 `discovered`, 31 `failed`, 1 `review`, nothing in flight. The newest
+**Counts:** 11 `published`, 36 `discovered`, 30 `failed`, 1 `review`, nothing in flight. The newest
 `meetings.created_at` is `2026-10-31T21:14:16Z`.
 
 **Publication:** `demo`, with `public_read = true` (<https://duly-noted.pages.dev/demo>).
@@ -117,17 +119,14 @@ and the tree is clean.
 | `df477ae6-63a9-4191-be53-c88d983b0bd5` | 2026-08-03 |
 | `8e31c6df-c776-4776-b390-c4889fbb9e71` | 2026-08-10 |
 | `31161e9f-137c-4b1e-b523-742e7e1fcdb8` | 2026-09-14 |
+| `17ca2eb0-174a-4b02-9483-8875f7f6be59` | 2026-04-13 |
 | `c84f2c62-fc1e-46ce-86ef-64c326c1c8f6` | 2026-10-22 |
 
-**Failed (31).** `last_error` begins as quoted below; read the full field before acting on any
+**Failed (30).** `last_error` begins as quoted below; read the full field before acting on any
 row.
 
 - **`74f94b16-3ef6-47c2-a2e2-12c7b2579eeb`** (Sept 21 2026, lincolnville/select-board):
   `stale: no progress in extracting since 2026-10-31 17:32:36.455725+00 (worker interrupted or callback lost); reset manually`
-- **`17ca2eb0-174a-4b02-9483-8875f7f6be59`:**
-  `storage upload failed for meetings/17ca2eb0-174a-4b02-9483-8875f7f6be59/audio.opus: The object exceeded the maximum allowed size`
-  The file was over the Free plan's 50 MB cap. #27 (mono 24 kbps opus) very likely fixes it; ASR
-  wasn't paid.
 - **25 rows:** `yt-dlp failed for <id>: WARNING: [youtube] Unable to download webpage: HTTP Error 429: Too Many Requests …`
 - **2 rows:** `… ERROR: unable to download video data: [SSL: CERTIFICATE_VERIFY_FAILED] …`
 - **1 row:** `yt-dlp failed for IkOf5R6I_es: ERROR: unable to download video data: HTTP Error 403: Forbidden`
@@ -145,21 +144,16 @@ since `2026-10-31T17:21Z`, with `meeting_date` null.
 
 All of these are Andy's decisions; none is scheduled.
 
-1. **Process one meeting**, to measure adaptive thinking and test #27. Reset `17ca2eb0` to
-   `pending` (it failed before ASR, so nothing is re-paid). Then watch it with
-   `/rest/v1/meetings?id=eq.17ca2eb0-174a-4b02-9483-8875f7f6be59&select=status,last_error`.
-   - **Cost:** about $1.70 for ASR and LLM, plus adaptive thinking's estimated $0.50–2.
-   - **Before resetting:** confirm the worker is running in Render.
-   - **After it publishes:** read that day's spend in the Anthropic console, and record it in
-     SPEC.md's cost section.
-2. **Optional checks:** the `pg_get_functiondef` query above, the auth settings, and QA section 2
+1. **Optional checks:** the `pg_get_functiondef` query above, the auth settings, and QA section 2
    (2.7).
-3. **The costed options in `docs/sprint.md`:**
-   - drain the yt-dlp backlog (~$43 for 25 meetings)
+2. **The costed options in `docs/sprint.md`,** at the measured ~$0.67 per meeting-hour:
+   - drain the yt-dlp backlog (~$22 for 25 meetings, 33.1 hr)
    - add a second town (~$5–8)
    - resume the cron for THS (the first run inserts about 5 meetings, ~$7)
-4. **Meeting `74f94b16`:** reset it by hand only if Andy wants that meeting. The rule is to reset
-   to the failed stage (`pending`, since it failed in extracting).
+3. **Meeting `74f94b16`:** reset it by hand only if Andy wants that meeting. The rule is to reset
+   to the failed stage (`pending`, since it failed in extracting). Same procedure as `17ca2eb0`:
+   set `status = 'pending', last_error = null, failed_at = null` with a `status = 'failed'` guard,
+   then watch the status.
 
 ## Open decisions Andy has not made
 
