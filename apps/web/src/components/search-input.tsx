@@ -1,6 +1,17 @@
-export function SearchInput({ defaultQuery }: { defaultQuery?: string }) {
+import { searchFiltersToParams, type SearchFilters } from '@/lib/search-filters.js';
+
+export function SearchInput({
+  defaultQuery,
+  filters = {},
+}: {
+  defaultQuery?: string;
+  filters?: SearchFilters;
+}) {
   return (
     <form action="" method="GET" role="search" className="flex gap-2">
+      {[...searchFiltersToParams(filters)].map(([name, value]) => (
+        <input key={`${name}=${value}`} type="hidden" name={name} value={value} />
+      ))}
       <input
         type="search"
         name="q"
