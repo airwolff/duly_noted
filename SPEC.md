@@ -180,7 +180,7 @@ The submit response contains `transcript_id`. The worker writes this to `meeting
 
 The public internet can reach `apps/web` and the four Edge Functions (`asr-webhook`, `search`, `invite-user`, `cancel-invitation`). asr-webhook must validate the auth header before any side effect.
 
-**Cost expectation at v1 scale.** Lincolnville Select Board meets ~24×/year. At ~2 hr/meeting, ~48 hr/year ≈ $10/year ASR variable cost. Bounded.
+**Cost expectation at v1 scale.** Lincolnville Select Board meets ~24×/year. At ~2 hr/meeting, ~48 hr/year ≈ $10/year ASR variable cost. **Measured 2026-12-14:** 1.47 hr billed $0.34 (about $0.23/hr; `17ca2eb0`). Bounded.
 
 **Locked decisions:** see ADRs 0008–0010.
 
@@ -337,7 +337,7 @@ Single-pass per chunk, per marker, per chapter — no multi-LLM consensus, no re
 - Empty `utterances[]` array in the transcript artifact: worker fails the row at pickup before any LLM call.
 - Step 1 returns zero markers for a chunk: that chunk produces no chapters (acceptable; not a failure).
 
-**Cost expectation at v1 scale.** Lincolnville Select Board ~24 meetings/year × ~2 hr/meeting. Per-meeting estimate: ~100K input + ~15K output tokens across all three passes (after Opus 4.7 tokenizer inflation) ≈ $1.20/meeting ≈ ~$29/year. Adaptive thinking adds output tokens on top: an estimated $0.50–2 per meeting across segmentation and summary, ~$12–48/year. That figure is unmeasured; the first meetings processed with thinking on give the real one. Bounded.
+**Cost expectation at v1 scale.** Lincolnville Select Board ~24 meetings/year × ~2 hr/meeting. Per-meeting estimate: ~100K input + ~15K output tokens across all three passes (after Opus 4.7 tokenizer inflation) ≈ $1.20/meeting ≈ ~$29/year. **Measured 2026-12-14**, the first meeting with adaptive thinking on (`17ca2eb0`, 88 min, 27 segments): **$0.64** in Anthropic charges for segmentation and summary together, about $0.44 per meeting-hour. That is under the token estimate, thinking included. The earlier $0.50–2 estimate for thinking alone is superseded. At ~48 meeting-hours a year: ~$21/year. Bounded.
 
 **Locked decisions:** see ADRs 0014–0018.
 
@@ -391,7 +391,7 @@ The user-facing transition advanced by this stage is `summarizing → embedding`
 - Empty `segments` array at pickup: worker fails the row before any LLM call. Should not occur post-Slice-3 (segmenting writes ≥1 segment or fails the row); guarded defensively because the LLM call without context produces meaningless output.
 - Successful call but model-flagged refusal (rare): worker fails the row with `last_error` capturing the refusal reason.
 
-**Cost expectation at v1 scale.** ~24 meetings/year × 1 call/meeting. Per-meeting estimate: ~10K input tokens (segment list with excerpts; well below transcript size) + ~500 output tokens (one prose summary) after tokenizer inflation ≈ $0.06/meeting ≈ ~$1.50/year. Negligible.
+**Cost expectation at v1 scale.** ~24 meetings/year × 1 call/meeting. Per-meeting estimate: ~10K input tokens (segment list with excerpts; well below transcript size) + ~500 output tokens (one prose summary) after tokenizer inflation ≈ $0.06/meeting ≈ ~$1.50/year. Negligible. The 2026-12-14 measurement covers this call and segmentation together: see Stage 4's cost note.
 
 **Locked decisions.** No new ADRs required at Slice 4. Stage 6 reuses Stage 4's locked decisions on model choice (ADR 0014), structured outputs surface (ADR 0018), and overall LLM-call discipline. The "v1 auto-advance with no operator gate" stance is a SPEC-level closure of an open item, not an ADR — if that stance becomes contested when Backlog B4 reopens, an ADR captures the resolution then.
 
