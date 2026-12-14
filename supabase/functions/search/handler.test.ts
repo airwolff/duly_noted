@@ -51,6 +51,8 @@ const invalidBodies: Array<[string, unknown]> = [
   ['from after to', { query: 'budget', from: '2026-12-31', to: '2026-01-01' }],
   ['an unknown type', { query: 'budget', types: ['BOGUS'] }],
   ['a malformed date', { query: 'budget', from: '2026-1-1' }],
+  ['an impossible from date', { query: 'budget', from: '2026-02-30' }],
+  ['an impossible to date', { query: 'budget', to: '2026-13-01' }],
   ['an empty types array', { query: 'budget', types: [] }],
 ];
 for (const [label, body] of invalidBodies) {

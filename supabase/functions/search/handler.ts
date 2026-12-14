@@ -26,7 +26,15 @@ export interface SearchDeps {
 }
 
 const slugSchema = z.string().regex(/^[a-z0-9-]{1,64}$/);
-const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const dateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  // Round-trip rejects impossible dates (2026-02-30, 2026-13-01) that would
+  // otherwise fail the Postgres date cast as a 500.
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`);
+    return !isNaN(d.getTime()) && d.toISOString().startsWith(s);
+  });
 
 const requestSchema = z
   .object({
