@@ -7,7 +7,7 @@ import { runSummarizationOnce } from './summarize.js';
 
 interface UpdateCall {
   patch: Record<string, unknown>;
-  filter: { column: string; value: string };
+  filters: { column: string; value: string }[];
 }
 
 interface RpcCall {
@@ -38,6 +38,8 @@ interface StubOptions {
   segments?: SegmentRow[];
   segmentsError?: string;
   completeError?: string;
+  // The row left its claimed status before markFailed ran.
+  rowMoved?: boolean;
 }
 
 function makeStubClient(options: StubOptions): {
@@ -115,9 +117,26 @@ function makeStubClient(options: StubOptions): {
       return {
         update(patch: Record<string, unknown>) {
           return {
-            eq(column: string, value: string) {
-              updateCalls.push({ patch, filter: { column, value } });
-              return Promise.resolve({ error: null });
+            eq(idColumn: string, id: string) {
+              return {
+                eq(statusColumn: string, status: string) {
+                  return {
+                    select() {
+                      updateCalls.push({
+                        patch,
+                        filters: [
+                          { column: idColumn, value: id },
+                          { column: statusColumn, value: status },
+                        ],
+                      });
+                      return Promise.resolve({
+                        data: options.rowMoved ? [] : [{ id }],
+                        error: null,
+                      });
+                    },
+                  };
+                },
+              };
             },
           };
         },
@@ -309,5 +328,23 @@ describe('runSummarizationOnce', () => {
     }
     const failPatch = updateCalls.find((c) => c.patch.status === 'failed');
     expect(failPatch).toBeDefined();
+  });
+  it('reports lost when the row left summarizing_inflight before the failure write', async () => {
+    const { client, updateCalls } = makeStubClient({
+      claimRow: baseClaim,
+      boardLookup: baseBoard,
+      segments: baseSegments,
+      completeError: 'meeting not in summarizing_inflight state',
+      rowMoved: true,
+    });
+    const callStructured: CallStructured = vi.fn().mockResolvedValueOnce({ summary: validSummary });
+
+    const outcome = await runSummarizationOnce({ supabase: client, callStructured });
+
+    expect(outcome.kind).toBe('lost');
+    expect(updateCalls[0]!.filters).toContainEqual({
+      column: 'status',
+      value: 'summarizing_inflight',
+    });
   });
 });

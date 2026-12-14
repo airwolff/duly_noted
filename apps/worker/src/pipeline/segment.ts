@@ -21,7 +21,7 @@ import {
   type Utterance,
 } from '@duly-noted/shared';
 import type { CallStructured } from './anthropic.js';
-import { markFailed } from './fail.js';
+import { failRun, type FailOutcome } from './fail.js';
 import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
 
 // Output caps per call. Adaptive thinking (anthropic.ts) shares each cap
@@ -68,7 +68,7 @@ const transcriptArtifactSchema = z.object({
 export type SegmentOutcome =
   | { kind: 'idle' }
   | { kind: 'segmented'; meetingId: string; segmentCount: number }
-  | { kind: 'failed'; meetingId: string; message: string };
+  | FailOutcome;
 
 export interface SegmentDeps {
   supabase: SupabaseClient<Database>;
@@ -330,9 +330,12 @@ export async function runSegmentationOnce(deps: SegmentDeps): Promise<SegmentOut
   if (!meeting) return { kind: 'idle' };
 
   if (!meeting.transcript_url) {
-    const message = 'segmenting row missing transcript_url';
-    await markFailed(deps.supabase, meeting.id, message);
-    return { kind: 'failed', meetingId: meeting.id, message };
+    return failRun(
+      deps.supabase,
+      meeting.id,
+      'segmenting row missing transcript_url',
+      'chaptering',
+    );
   }
 
   try {
@@ -362,7 +365,6 @@ export async function runSegmentationOnce(deps: SegmentDeps): Promise<SegmentOut
     return { kind: 'segmented', meetingId: meeting.id, segmentCount: segments.length };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await markFailed(deps.supabase, meeting.id, message);
-    return { kind: 'failed', meetingId: meeting.id, message };
+    return failRun(deps.supabase, meeting.id, message, 'chaptering');
   }
 }

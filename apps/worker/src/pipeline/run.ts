@@ -9,7 +9,7 @@ import { extractHlsAudio, extractYouTubeAudio } from './extract.js';
 import { resolveThsHlsUrl } from './ths-source.js';
 import { uploadAudio, signAudioUrl } from './upload.js';
 import { submitToAssemblyAI } from './asr-submit.js';
-import { markFailed } from './fail.js';
+import { failRun, type FailOutcome } from './fail.js';
 import type { CallStructured } from './anthropic.js';
 import { runSegmentationOnce } from './segment.js';
 import { runSummarizationOnce } from './summarize.js';
@@ -22,7 +22,7 @@ export type RunOutcome =
   | { kind: 'segmented'; meetingId: string; segmentCount: number }
   | { kind: 'summarized'; meetingId: string }
   | { kind: 'embedded'; meetingId: string; segmentCount: number }
-  | { kind: 'failed'; meetingId: string; message: string };
+  | FailOutcome;
 
 export interface RunDeps {
   supabase: SupabaseClient<Database>;
@@ -40,7 +40,8 @@ export interface RunDeps {
  * through the pipeline rather than starving behind newer pending rows. Each
  * handler returns idle if there is no work in its state, falling through to
  * the next. On any error after a claim, the meeting is marked failed and
- * the tick returns; per CLAUDE.md §7 there is no automatic retry.
+ * the tick returns; per CLAUDE.md §7 there is no automatic retry. A row that
+ * left its claimed status meanwhile is reported `lost` and left alone.
  */
 export async function runPipelineOnce(deps: RunDeps): Promise<RunOutcome> {
   const embedOutcome = await runEmbeddingOnce({
@@ -73,8 +74,7 @@ async function runPendingOnce(deps: RunDeps): Promise<RunOutcome> {
     return { kind: 'idle' };
   }
   if (claim.kind === 'malformed') {
-    await markFailed(deps.supabase, claim.meetingId, claim.message);
-    return { kind: 'failed', meetingId: claim.meetingId, message: claim.message };
+    return failRun(deps.supabase, claim.meetingId, claim.message, 'extracting');
   }
   const { meeting } = claim;
 
@@ -100,7 +100,7 @@ async function runPendingOnce(deps: RunDeps): Promise<RunOutcome> {
       webhookSecret: deps.asrWebhookSecret,
     });
 
-    const { error: updateError } = await deps.supabase
+    const { data: updated, error: updateError } = await deps.supabase
       .from('meetings')
       .update({
         asr_transcript_id: transcriptId,
@@ -108,16 +108,24 @@ async function runPendingOnce(deps: RunDeps): Promise<RunOutcome> {
         status: 'transcribing',
       })
       .eq('id', meeting.id)
-      .eq('status', 'extracting');
+      .eq('status', 'extracting')
+      .select('id');
     if (updateError) {
       throw new Error(`final state update failed: ${updateError.message}`);
+    }
+    // No row means the meeting left 'extracting' while the audio was being
+    // pulled (for example, reset by hand). AssemblyAI is already paid and its
+    // webhook will find no row for this transcript id, so say so loudly.
+    if (!updated || updated.length === 0) {
+      throw new Error(
+        `meeting left extracting before the transcribing update; transcript ${transcriptId} was submitted and is not linked`,
+      );
     }
 
     return { kind: 'submitted', meetingId: meeting.id, transcriptId };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await markFailed(deps.supabase, meeting.id, message);
-    return { kind: 'failed', meetingId: meeting.id, message };
+    return failRun(deps.supabase, meeting.id, message, 'extracting');
   } finally {
     if (workDir) {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
