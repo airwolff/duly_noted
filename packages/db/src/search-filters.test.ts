@@ -18,6 +18,13 @@ function vector(values: number[]): string {
   return `[${Array.from({ length: DIMS }, (_, i) => String(values[i] ?? 0)).join(',')}]`;
 }
 
+// Fixtures sit on a one-hot direction no other DB test file uses. The keyword
+// cases query an orthogonal vector (semantic arm empty); the semantic cases
+// query this direction with a query_text that matches nothing (keyword arm
+// empty). Other files' fixtures are orthogonal to it and drop out under the
+// 0.75 cut-off.
+const FIXTURE_EMBEDDING = vector([0, 0, 0, 0, 0, 0, 0, 1]);
+
 type SearchFilters = {
   p_town_slug?: string;
   p_board_slug?: string;
@@ -44,12 +51,13 @@ describe.skipIf(env === null)('search_segments filters', () => {
     filters: SearchFilters = {},
     matchCount = 50,
     queryText = TOKEN,
+    queryEmbedding = vector([0, 0, 1]),
   ): Promise<string[]> {
     // A query embedding orthogonal to every fixture embedding, so only the
     // keyword arm matches and counts depend on the filters alone.
     const { data, error } = await anon.rpc('search_segments', {
       query_text: queryText,
-      query_embedding: vector([0, 0, 1]),
+      query_embedding: queryEmbedding,
       match_count: matchCount,
       ...filters,
     });
@@ -106,7 +114,7 @@ describe.skipIf(env === null)('search_segments filters', () => {
         start_time_seconds: 0,
         end_time_seconds: 60,
         transcript_excerpt: `The board discusses ${TOKEN} here.`,
-        embedding: vector([1]),
+        embedding: FIXTURE_EMBEDDING,
       })
       .select('id')
       .single();
@@ -182,15 +190,61 @@ describe.skipIf(env === null)('search_segments filters', () => {
     expect(await search({ p_town_slug: emptySlug })).toEqual([]);
   });
 
+  describe('semantic arm only (query_text matches nothing)', () => {
+    const noMatch = 'qqqqnomatchword';
+    const query = FIXTURE_EMBEDDING;
+    const semantic = (filters: SearchFilters = {}) => search(filters, 50, noMatch, query);
+
+    it('returns all three with no filters, so the arm is live', async () => {
+      expect((await semantic()).sort()).toEqual([ids.alphaJan, ids.alphaJune, ids.betaJune].sort());
+    });
+
+    it('applies the town filter', async () => {
+      expect((await semantic({ p_town_slug: alphaSlug })).sort()).toEqual(
+        [ids.alphaJan, ids.alphaJune].sort(),
+      );
+    });
+
+    it('applies the board filter', async () => {
+      expect(await semantic({ p_town_slug: betaSlug, p_board_slug: 'select-board' })).toEqual([
+        ids.betaJune,
+      ]);
+    });
+
+    it('applies the date filters', async () => {
+      expect((await semantic({ p_date_from: '2026-06-10' })).sort()).toEqual(
+        [ids.alphaJune, ids.betaJune].sort(),
+      );
+      expect(await semantic({ p_date_to: '2026-01-10' })).toEqual([ids.alphaJan]);
+    });
+
+    it('applies the marker-type filter', async () => {
+      expect((await semantic({ p_marker_types: ['VOTE'] })).sort()).toEqual(
+        [ids.alphaJan, ids.betaJune].sort(),
+      );
+    });
+  });
+
   it('filters narrow before the cut', async () => {
     // 60 beta segments that outrank the alpha ones on the keyword arm: the
     // token repeats in the title, which ts_rank_cd weights highest. Without
     // filtering first, the per-arm cut (50 * 2 = 100) would still hold them
     // all, so use match_count 10 (cut of 20) to make the cut bite.
     const extraTitle = `${TOKEN} ${TOKEN} ${TOKEN} ${TOKEN} extra`;
-    for (let i = 0; i < 60; i++) {
-      await addSegment(betaMeetingId, 100 + i, 'DISCUSSION', extraTitle);
-    }
+    const bulk = await admin.from('segments').insert(
+      Array.from({ length: 60 }, (_, i) => ({
+        meeting_id: betaMeetingId,
+        sequence_order: 100 + i,
+        marker_type: 'DISCUSSION' as const,
+        title: extraTitle,
+        description: 'Filter fixture segment',
+        start_time_seconds: 0,
+        end_time_seconds: 60,
+        transcript_excerpt: `The board discusses ${TOKEN} here.`,
+        embedding: FIXTURE_EMBEDDING,
+      })),
+    );
+    if (bulk.error) throw bulk.error;
     const unfiltered = await search({}, 10);
     expect(unfiltered).not.toContain(ids.alphaJan);
     expect(unfiltered).not.toContain(ids.alphaJune);
