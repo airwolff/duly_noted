@@ -188,3 +188,27 @@ keep the entry — do not delete. The history is the value.
 - Scope: apps/web/src/lib/sort-segments.ts
 - Reasoning: `SortableSegment` is exported but used only as the generic constraint of `sortSegments` in the same file. Shape (`{sequence_order: number, id: string}`) is generically useful for any code that sorts or paginates segments. Same reasoning pattern as F-NIT-1 and NI-014; scoped to this file.
 - Revisit when: Next consumer of `apps/web/src/lib/sort-segments.ts` outside the file itself ships — audit the actual consumed surface and trim if unused.
+
+## NI-020: First-party Edge Function responses aren't Zod-validated in apps/web
+- Status: Accepted
+- Source: docs/audits/2026-12-11-full-app.md — Q7 (triage: docs/audits/2026-12-11-full-app-fix-brief.md, Accepted as wont-fix)
+- Date accepted: 2026-12-14
+- Scope: apps/web/src/app/[publication]/search/page.tsx:38 (`functions.invoke<InvokeResponse>`), apps/web/src/app/[publication]/admin/members/invite-form.tsx:92 (`as InviteResponse`)
+- Reasoning: These are our own functions (search, invite-user). Each validates its input with Zod and builds its response from typed DB rows, and both now have handler tests in CI. A malformed response causes a render error on the page, not a data write. The CLAUDE.md "Zod at every API boundary" rule targets external and untrusted input; these responses are neither.
+- Revisit when: apps/web calls a third-party or otherwise untrusted function, or a function's response feeds a write.
+
+## NI-021: Cloud-default TRUNCATE/REFERENCES/TRIGGER/MAINTAIN on public tables for anon and authenticated
+- Status: Accepted
+- Source: docs/audits/2026-12-11-full-app.md — Q9 (triage: docs/audits/2026-12-11-full-app-fix-brief.md, Accepted as wont-fix; B7 carry-over 3)
+- Date accepted: 2026-12-14
+- Scope: Supabase cloud default privileges on public tables; supabase/migrations/ (no migration revokes them)
+- Reasoning: This is the Supabase platform default. There is no reachable path to use them: PostgREST and pg_graphql can't issue TRUNCATE, REFERENCES, TRIGGER or MAINTAIN, the API roles lack CREATE, and no SECURITY INVOKER RPC callable by anon or authenticated runs dynamic SQL. The CI db-tests job already checks that no SECURITY DEFINER function is executable by those roles.
+- Revisit when: an anon- or authenticated-callable function executes dynamic SQL, or the API roles gain direct database login.
+
+## NI-022: YT_DLP_PATH / FFMPEG_PATH read outside the worker's Zod env schema
+- Status: Accepted
+- Source: docs/audits/2026-12-11-full-app.md — Q11 (triage: docs/audits/2026-12-11-full-app-fix-brief.md, Accepted as wont-fix)
+- Date accepted: 2026-12-14
+- Scope: apps/worker/src/pipeline/extract.ts:8-9
+- Reasoning: Both are optional local-dev overrides for the binary paths, with safe defaults (`yt-dlp`, `ffmpeg` on PATH). Production never sets them; the Dockerfile installs both binaries on PATH. Moving them into the schema would validate a value nobody supplies in any deployed environment.
+- Revisit when: production sets either variable, or they gain non-path semantics.
