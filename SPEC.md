@@ -5,7 +5,7 @@
 Four surfaces:
 
 - **Cloudflare Pages** — Next.js (App Router) web app at `dulynoted.report`. Stateless. Reader UI and admin UI. No webhook receivers, no long-running compute.
-- **Supabase Pro** — Postgres (data, RLS, pgvector), Auth (email + password, magic-link fallback; ADR 0028), Storage (audio + transcript artifacts), and Edge Functions (Deno runtime) for vendor webhook receivers and user-facing API endpoints (e.g. search).
+- **Supabase (Free plan)** — Postgres (data, RLS, pgvector), Auth (email + password, magic-link fallback; ADR 0028), Storage (audio + transcript artifacts), and Edge Functions (Deno runtime) for vendor webhook receivers and user-facing API endpoints (e.g. search).
 - **Render** — `apps/worker` Background Worker (Starter, $7/mo) running the ingestion and pipeline state machine; `apps/worker-cron` Cron Job ($1/mo) discovering new YouTube uploads and new Town Hall Streams archive rows hourly (ADR 0026).
 - **AssemblyAI** — managed ASR vendor, Universal-3 Pro tier. Receives signed Supabase Storage URLs; calls back to a Supabase Edge Function on completion.
 - **OpenAI** — embedding-model vendor (`text-embedding-3-small`, 1536 dims). Called from `apps/worker` for index-time embedding generation; called from `supabase/functions/search` for query-time embedding generation. Not called from the web app.
@@ -25,10 +25,12 @@ The `review` enum slot is reserved for the future operator review UI slice (Back
 
 - **Cron Job** writes new `discovered` rows from YouTube Data API responses, filtered by per-board `ingest_since_days` horizon (default 365), then auto-promotes to `pending` based on per-board title pattern + minimum duration.
 - **Worker** picks up `pending` rows with `SELECT ... FOR UPDATE SKIP LOCKED`, runs `yt-dlp` to extract audio, uploads to Supabase Storage, submits a signed Storage URL to AssemblyAI, and parks the row at `transcribing`.
-- **Supabase Edge Function** (`asr-webhook`) receives the AssemblyAI callback, verifies the `X-DulyNoted-Webhook` auth header, fetches the full transcript JSON from AssemblyAI, writes the artifact to Storage, advances state to `segmenting`. The Edge Function is the only surface that holds both `ASR_VENDOR_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY` simultaneously; this is the architecturally chosen surface for the receiver.
+- **Supabase Edge Function** (`asr-webhook`) receives the AssemblyAI callback, verifies the `X-DulyNoted-Webhook` auth header, fetches the full transcript JSON from AssemblyAI, writes the artifact to Storage, advances state to `segmenting`. It holds `ASR_VENDOR_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, as the worker does (see the secrets matrix). Vendor webhook receivers run as Edge Functions, never in `apps/web` (CLAUDE.md §6).
 - **Worker** picks up `segmenting` rows, runs the LLM segmentation pass, advances to `summarizing`. Picks up `summarizing` rows, runs the meeting-summary pass, advances to `embedding`. Picks up `embedding` rows, generates per-segment embeddings via OpenAI, advances to `published`.
 
 Failure semantics: any step that errors writes `status = 'failed'`, a `last_error` field, and `failed_at`; the worker re-polls `failed` rows only on manual reset (no automatic retry storms). Worker invocations are idempotent — picking up the same row twice never double-charges any vendor or double-writes a segment or embedding.
+
+Stuck rows: a worker stopped mid-step (deploy, crash, restart) leaves its row in an in-flight status that nothing claims, and an AssemblyAI callback can fail to arrive. Before a poll, at most every 15 minutes, the worker calls `reap_stale_meetings()`. It fails rows with no progress for 60 minutes in `extracting`, `chaptering`, `summarizing_inflight` or `embedding_inflight`, and for 12 hours in `transcribing`, with a `last_error` naming the stuck status. Recovery is the usual manual reset. On deploy, Render gives the worker up to 300 seconds (`maxShutdownDelaySeconds` in `render.yaml`) to finish its current step before stopping it.
 
 Transient inflight states (`chaptering`, `summarizing_inflight`, `embedding_inflight`) provide the claim/complete semaphore for each LLM- or embedding-call stage. They are implementation detail; the diagram above shows only the public states.
 
@@ -84,10 +86,13 @@ Per-surface secret list:
 | `ANTHROPIC_API_KEY`             | —                | yes (Slice 3) | —           | —                       |
 | `OPENAI_API_KEY`                | —                | yes (Slice 6) | —           | yes (`search`, Slice 6) |
 | `ASR_WEBHOOK_SECRET`            | —                | yes           | —           | yes (`asr-webhook`)     |
+| `YT_DLP_PROXY_URL`              | —                | yes           | —           | —                       |
 
 `ASR_WEBHOOK_SECRET` is set on the Render worker (which injects it as the `webhook_auth_header_value` in AssemblyAI submit calls) and on the Supabase Edge Function (which verifies the inbound `X-DulyNoted-Webhook` header against it). Cloudflare Pages does not touch the webhook flow.
 
-`OPENAI_API_KEY` is set on the Render worker (which uses it for per-segment embedding generation during the `embedding` pipeline stage) and on the `search` Edge Function (which uses it for query-time embedding generation on behalf of authenticated users). Cloudflare Pages does not hold it; the web app calls the `search` Edge Function and never the OpenAI API directly.
+`OPENAI_API_KEY` is set on the Render worker (which uses it for per-segment embedding generation during the `embedding` pipeline stage) and on the `search` Edge Function (which uses it for query-time embedding generation for readers, signed in or not). Cloudflare Pages does not hold it; the web app calls the `search` Edge Function and never the OpenAI API directly.
+
+`YT_DLP_PROXY_URL` is the residential proxy for YouTube extraction (ADR 0019), held by the worker only. The env schema treats it as optional, but in production every YouTube extraction fails without it. THS never uses it.
 
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are exposed automatically inside Edge Functions via `Deno.env.get('SUPABASE_URL')` and `Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')`; no manual secret-set required for those two.
 
@@ -99,27 +104,36 @@ Every app validates its env at startup with Zod and fails loudly. `.env.example`
 
 - **Cloudflare Pages**: git integration on `main`. Preview deploys on PRs serve as the only non-prod environment.
 - **Render Worker + Cron**: git integration on `main`. Both services redeploy on any push to `main`; path-based deploy filtering is not configured. Acceptable at v1 — Render Starter bills monthly, not per-deploy, and worker-cron's scheduled invocation absorbs mid-deploy restarts. The worker uses a custom `apps/worker/Dockerfile` (yt-dlp + ffmpeg).
-- **Supabase Edge Functions**: deployed via `supabase functions deploy <name>` from a GitHub Action on merge to `main`. Secrets set out-of-band via `supabase secrets set`.
-- **GitHub Actions** runs on every PR: install (frozen lockfile), typecheck across workspaces, lint, test.
-- **Migrations**: Supabase CLI run from a GitHub Action on merge to `main`, in parallel with Render's auto-deploy. Migrations are forward-only and must be backwards-compatible with the previously deployed worker — additive changes (new columns, new tables, new indexes) deploy ahead of the code that reads them; destructive changes (drop column, drop table, narrow constraint) follow the expand/contract pattern across multiple deploys, with the destructive step landing only after no running code references the old structure. With backwards-compatibility as the substantive guarantee, the migrate workflow's parallelism with Render's auto-deploy is acceptable: the worker tolerates a brief window where new code runs against the pre-migration schema (additive case) or where post-migration schema is read by old code (destructive case, mid-expand). Rollback is by writing a forward migration that undoes. Tightening to enforced migration-before-deploy ordering (deploy hook, concurrency gate, or worker-side migration-version check) is a Slice 2 concern only if a specific change cannot be expressed as a backwards-compatible step.
+- **Supabase Edge Functions**: the Deploy Edge Functions workflow runs after Migrate succeeds on `main`, from the commit Migrate applied, so a function never goes live ahead of the schema it calls. One deploy runs at a time. Each function deploys with `supabase functions deploy <name> --use-api`, which bundles the files it imports from `packages/shared`. Secrets set out-of-band via `supabase secrets set`.
+- **GitHub Actions** runs on every PR: install (frozen lockfile), typecheck, lint, test and format check across workspaces (`build`); database and pipeline end-to-end tests against a local Supabase stack, plus checks that local privileges match cloud (`db-tests`); `deno check`, lint and test for every Edge Function (`edge-functions`); and a check that every function has a deploy step (`functions-deploy-coverage`).
+- **Migrations**: Supabase CLI run from a GitHub Action on merge to `main`, one run at a time, in parallel with Render's auto-deploy. Migrations are forward-only and must be backwards-compatible with the previously deployed worker — additive changes (new columns, new tables, new indexes) deploy ahead of the code that reads them; destructive changes (drop column, drop table, narrow constraint) follow the expand/contract pattern across multiple deploys, with the destructive step landing only after no running code references the old structure. With backwards-compatibility as the substantive guarantee, the migrate workflow's parallelism with Render's auto-deploy is acceptable: the worker tolerates a brief window where new code runs against the pre-migration schema (additive case) or where post-migration schema is read by old code (destructive case, mid-expand). Rollback is by writing a forward migration that undoes. Tightening to enforced migration-before-deploy ordering (deploy hook, concurrency gate, or worker-side migration-version check) is a Slice 2 concern only if a specific change cannot be expressed as a backwards-compatible step.
 - **Branch strategy**: trunk-based on `main`. No `develop`, no `staging`.
 
 ## Fixed cost (Stage 1 surface)
 
-| Line                               | Monthly  | Annual    |
-| ---------------------------------- | -------- | --------- |
-| Cloudflare Pages                   | $0       | $0        |
-| Supabase Pro                       | $25      | $300      |
-| Render Background Worker (Starter) | $7       | $84       |
-| Render Cron Job                    | ~$1      | ~$12      |
-| Domain (dulynoted.report)          | ~$1      | ~$12      |
-| **Total fixed**                    | **~$34** | **~$408** |
+| Line                               | Monthly | Annual    |
+| ---------------------------------- | ------- | --------- |
+| Cloudflare Pages                   | $0      | $0        |
+| Supabase (Free plan)               | $0      | $0        |
+| Render Background Worker (Starter) | $7      | $84       |
+| Render Cron Job                    | ~$1     | ~$12      |
+| Domain (dulynoted.report)          | ~$1     | ~$12      |
+| **Total fixed**                    | **~$9** | **~$108** |
+
+**Supabase plan.** Production runs on the Free plan, by decision (2026-12-11: stay on Free as long as possible). Its limits shape the design:
+
+- **50 MB per-file Storage upload limit.** The worker's audio transcode is sized to it: about 4 hours of audio fits (Stage 3).
+- **Pause after a week of inactivity.** The worker's poll loop and the hourly cron keep the project active. If both are suspended for a week, it can pause.
+- **No daily backups**, which are a Pro feature.
+- **No leaked-password protection** for Auth, also Pro (ADR 0028).
+
+Moving to Pro adds $25/month ($300/year) and is a cost-model change (CLAUDE.md §6).
 
 Variable cost (ASR, LLM, embeddings, egress) is set in Stages 2, 3 (THS bandwidth), 4, 6, 9.
 
 ## Changelog note for KB
 
-`kb_civic-sunlight-mvp-cost-model_2026-04-29_v1.xml` is built on a Vercel + Supabase Pro assumption. The Stage 1 decision moves hosting to Cloudflare Pages and adds a Render line. Net annual fixed cost moves from ~$540/yr to ~$408/yr. The model's CONFLICT-06 (Vercel ToS) and SS-03 are no longer load-bearing. CONFLICT-07 (Supabase Pro inactivity pause) still binds. The cost model file remains the authoritative reference for ASR and LLM lines, with the additional ASR-vendor binding established in Stage 2 and the embedding-vendor binding established in Stage 9.
+`kb_civic-sunlight-mvp-cost-model_2026-04-29_v1.xml` is built on a Vercel + Supabase Pro assumption. The Stage 1 decision moves hosting to Cloudflare Pages and adds a Render line. Net annual fixed cost moved from ~$540/yr to ~$408/yr on Supabase Pro, and is ~$108/yr on the Free plan production runs on. The model's CONFLICT-06 (Vercel ToS) and SS-03 are no longer load-bearing. CONFLICT-07 (inactivity pause) still binds: it is a Free-plan behavior (see Supabase plan above). The cost model file remains the authoritative reference for ASR and LLM lines, with the additional ASR-vendor binding established in Stage 2 and the embedding-vendor binding established in Stage 9.
 
 **Locked decisions:** see ADR 0001 (Render Background Worker for the pipeline) and ADRs 0002–0007 for the remaining Stage 1 decisions.
 
@@ -153,7 +167,7 @@ Variable cost (ASR, LLM, embeddings, egress) is set in Stages 2, 3 (THS bandwidt
 
 The submit response contains `transcript_id`. The worker writes this to `meetings.asr_transcript_id` and parks the row at `transcribing`.
 
-**Webhook flow** (`supabase/functions/asr-webhook/index.ts`):
+**Webhook flow** (`supabase/functions/asr-webhook/handler.ts`, served by `index.ts`):
 
 1. Verify `X-DulyNoted-Webhook` header against `ASR_WEBHOOK_SECRET`. Return 401 if mismatch; do not log payload.
 2. Parse JSON body: `{ transcript_id, status }`.
@@ -164,7 +178,7 @@ The submit response contains `transcript_id`. The worker writes this to `meeting
 7. `UPDATE meetings SET transcript_url = $1, status = 'segmenting', updated_at = now() WHERE id = $2 AND status = 'transcribing'`. The conditional `WHERE` preserves idempotency under duplicate webhook delivery.
 8. Return 200.
 
-The Edge Function is one of two surfaces (the other being `apps/web`) the public internet can reach. It must validate the auth header before any side effect.
+The public internet can reach `apps/web` and the three Edge Functions (`asr-webhook`, `search`, `invite-user`). asr-webhook must validate the auth header before any side effect.
 
 **Cost expectation at v1 scale.** Lincolnville Select Board meets ~24×/year. At ~2 hr/meeting, ~48 hr/year ≈ $10/year ASR variable cost. Bounded.
 
@@ -180,7 +194,7 @@ The Edge Function is one of two surfaces (the other being `apps/web`) the public
 
 - `apt-get install -y ffmpeg ca-certificates curl`
 - yt-dlp installed as a static binary downloaded to `/usr/local/bin/yt-dlp` and made executable; version pinned via build arg
-- ffmpeg version captured in the image (whatever the Debian bookworm package supplies); update intentionally, not on rebuild
+- ffmpeg from Debian bookworm's package. The base image is the `node:24-bookworm-slim` tag, not a digest, and the apt package is unversioned, so a rebuild can pick up Debian point releases of both. Only yt-dlp is pinned.
 
 **Extraction command.** `yt-dlp -f 'worstaudio[acodec=opus]/worstaudio' -x --audio-format opus -o '{path}' '{youtube_url}'`. The format selector takes YouTube's smallest audio stream (~50 kbps opus, ~22 MB/hour) rather than yt-dlp's default `bestaudio` (~130 kbps, ~58 MB/hour): extraction runs through the per-GB residential proxy (ADR 0019), and long meetings at full bitrate were slow enough to fail partway. Speech transcribes fine at 50 kbps. The worker then re-encodes with `ffmpeg -ac 1 -c:a libopus -b:a 24k -vbr constrained -application voip` (~11 MB/hour) because the Supabase project is on the Free plan, whose 50 MB per-file Storage upload limit is fixed; at ~22 MB/hour, meetings over ~2.2 hours failed upload. About 4 hours fits. AssemblyAI accepts opus natively.
 
@@ -206,6 +220,8 @@ AND duration_seconds >= boards.min_duration_seconds
 AND title ~* boards.title_pattern
 ```
 
+**Refreshing live-stream rows.** A video found while still live has no final duration yet (0 or null), so it can't pass `min_duration_seconds`. Each scan re-reads such rows that are still `discovered` and in the scanned window, and writes back the `title`, `meeting_date` and `duration_seconds` from `videos.list` once the stream has ended. The UPDATE repeats the `status = 'discovered'` predicate, so a row the worker has claimed is left alone. The refresh ids share the `videos.list` batches with new ids (1 unit per call of up to 50 ids), so the scan stays at about 2 units.
+
 `boards.auto_promote` (default true) is the per-board off switch. With it false the cron still catalogs videos at `discovered` (YouTube quota only, no vendor cost) and a meeting enters the pipeline only when an operator sets it to `pending`. This is how the demo set is held to hand-picked meetings.
 
 For Lincolnville Select Board:
@@ -219,7 +235,7 @@ Town Meeting and Planning Board content on the same channel are separate board e
 **Failure modes.**
 
 - yt-dlp version drift: pinned in Dockerfile via build arg. Bumps are intentional commits.
-- YouTube anti-bot throttling: not expected at v1 volume; revisit if it surfaces.
+- YouTube anti-bot throttling: YouTube answers requests from Render's datacenter IPs with HTTP 429 and a bot check, so every extraction goes through the residential proxy (`YT_DLP_PROXY_URL`, ADR 0019). The proxy URL pins one exit IP for the whole yt-dlp run, because YouTube binds each media URL to the IP that requested it. A blocked attempt retries on a fresh proxy session, up to 3 attempts, before the row fails.
 - Video unavailable / private / removed: `meetings.status = 'failed'`, `last_error` records yt-dlp stderr, manual reset required.
 - AssemblyAI submission rejected: same handling — `status = 'failed'`, vendor error in `last_error`.
 
@@ -238,7 +254,7 @@ Thomaston, Union and Searsport publish on Town Hall Streams (THS), not YouTube. 
 - For each new row, up to 20 per location per run:
   1. `GET` the `stream.php` page and extract the master playlist URL. Skip the `sample.mp4` placeholder and normalise an explicit `:443`.
   2. `GET` the master playlist. A 404 means no recording yet; skip it, and a later run picks it up.
-  3. `GET` the chunklist and require `#EXT-X-ENDLIST`.
+  3. Check the chunklist URL the master points to (https, the THS CDN host, the master's VOD path, ending `.m3u8`; `thsChunklistUrlSchema`, audit 2026-12-11 F11). A mismatch throws before the request. Then `GET` the chunklist and require `#EXT-X-ENDLIST`.
   4. Insert at `status = 'discovered'` with `duration_seconds` = the sum of `#EXTINF`.
 - `auto_promote_for_board()` then applies unchanged.
 - Requests use a generic User-Agent with no project or personal identifiers.
@@ -300,7 +316,8 @@ Single-pass per chunk, per marker, per chapter — no multi-LLM consensus, no re
 
 - Model: `claude-opus-4-7` (Anthropic flagship as of 2026-04-16).
 - Tokenizer note: Opus 4.7 ships with an updated tokenizer that can produce up to ~35% more tokens for the same input text vs. Opus 4.6. Cost projections in this section are inflated accordingly.
-- Adaptive thinking: Opus 4.7 has adaptive thinking always on; the `temperature` parameter is not accepted by the API and must be omitted from request bodies. Effort levels are `low`, `medium`, `high`, `xhigh`, `max`; default adaptive is the v1 choice.
+- Adaptive thinking: requested on every call with `thinking: { type: 'adaptive' }`. Opus 4.7 thinks only when the request asks; until 2026-12-12 the worker didn't, so segmentation and summaries ran without thinking (audit 2026-12-11 Q1). The `temperature` parameter is not accepted by the API and is omitted. Effort stays at the default. `effort` (`low`, `medium`, `high`, `xhigh`, `max`) is the lever if thinking cost runs high.
+- Output caps: thinking tokens count toward `max_tokens`, so each cap leaves room for them: step 1 16,000, step 2 4,096, step 3 8,192 (`apps/worker/src/pipeline/segment.ts`), summary 8,192 (`summarize.ts`). A cap is a ceiling; billing is for tokens generated. 16,000 stays under the SDK's limit of about 21,333 tokens for a non-streaming request.
 - List pricing (2026-05): $5/M input, $25/M output. Prompt caching reduces cached input to $0.50/M (90% off). Batch API: 50% off both legs.
 - API surface: `apps/worker` calls Anthropic SDK directly. `ANTHROPIC_API_KEY` enters the worker Zod env schema in Slice 3.
 
@@ -311,12 +328,15 @@ Single-pass per chunk, per marker, per chapter — no multi-LLM consensus, no re
 **Failure modes.**
 
 - LLM returns a T-token not in the lookup table: Zod validator rejects, worker writes `status = 'failed'`, `last_error` captures the offending token, manual reset required.
-- LLM returns a chapter with `start_time_seconds >= end_time_seconds`: Zod validator rejects, same handling.
-- Anthropic API timeout, 429, or 5xx: worker retries up to 3× with exponential backoff (1s, 4s, 16s), then fails the row. Honor `retry-after` / `retry-after-ms` response headers when present in preference to the fixed schedule.
+- Step 2 returns an end token one line before the chapter's start (the model read the chapter as empty, usually because the next marker follows at once): the chapter becomes one line long, logged as `step2-coerce`. An end token any earlier fails the row.
+- A chapter whose utterance timestamps round to `end_time_seconds <= start_time_seconds`: the end becomes `start_time_seconds + 1`, logged as `segment-coerce`. Both patches keep a meeting whose ASR is already paid for instead of failing it on a rounding edge.
+- Step 3 title or description outside its length bounds: one correction retry with the rejection fed back to the model (`parseWithLengthRetry`, as in Stage 6), then the row fails with the actual length in `last_error`.
+- Anthropic stops with `refusal` or `max_tokens`: the row fails with `last_error` `anthropic refusal (category=…): …` or `anthropic response truncated at max_tokens=N`, not a JSON parse error.
+- Anthropic API timeout, 429, or 5xx: worker retries up to 3× with exponential backoff (1s, 4s, 16s), then fails the row. When the error response carries `retry-after-ms` or `retry-after` (seconds or an HTTP date), the worker waits that long instead, capped at 60 seconds.
 - Empty `utterances[]` array in the transcript artifact: worker fails the row at pickup before any LLM call.
 - Step 1 returns zero markers for a chunk: that chunk produces no chapters (acceptable; not a failure).
 
-**Cost expectation at v1 scale.** Lincolnville Select Board ~24 meetings/year × ~2 hr/meeting. Per-meeting estimate: ~100K input + ~15K output tokens across all three passes (after Opus 4.7 tokenizer inflation) ≈ $1.20/meeting ≈ ~$29/year. Bounded.
+**Cost expectation at v1 scale.** Lincolnville Select Board ~24 meetings/year × ~2 hr/meeting. Per-meeting estimate: ~100K input + ~15K output tokens across all three passes (after Opus 4.7 tokenizer inflation) ≈ $1.20/meeting ≈ ~$29/year. Adaptive thinking adds output tokens on top: an estimated $0.50–2 per meeting across segmentation and summary, ~$12–48/year. That figure is unmeasured; the first meetings processed with thinking on give the real one. Bounded.
 
 **Locked decisions:** see ADRs 0014–0018.
 
@@ -364,7 +384,7 @@ The user-facing transition advanced by this stage is `summarizing → embedding`
 
 **Failure modes.**
 
-- Anthropic API timeout, 429, or 5xx: worker retries up to 3× with exponential backoff (1s, 4s, 16s), then fails the row. Honor `retry-after` / `retry-after-ms` response headers when present in preference to the fixed schedule.
+- Anthropic API timeout, 429, or 5xx: worker retries up to 3× with exponential backoff (1s, 4s, 16s), then fails the row. When the error response carries `retry-after-ms` or `retry-after` (seconds or an HTTP date), the worker waits that long instead, capped at 60 seconds.
 - Schema-shape validation failure (Anthropic-side, expected to be impossible with structured outputs but covered defensively): Zod rejects, worker writes `status = 'failed'`, `last_error` captures the validation message, manual reset required.
 - Length-bound violation: the worker re-calls once with the rejection fed back to the model (`parseWithLengthRetry`), then fails the row if the correction is also out of bounds, with `last_error` recording the actual length and the configured bounds. This is a retry of a single LLM call inside the stage, not the automatic retry of a `failed` meeting that CLAUDE.md §7 forbids.
 - Empty `segments` array at pickup: worker fails the row before any LLM call. Should not occur post-Slice-3 (segmenting writes ≥1 segment or fails the row); guarded defensively because the LLM call without context produces meaningless output.
@@ -465,7 +485,7 @@ Additive, single migration file `NNNN_slice_2_ingestion_schema.sql`, backwards-c
 
 Pass 2 still deferred: trigger on remaining tables, FK indexes on `memberships.publication_id`, soft-delete columns, search columns.
 
-Slice 2 follow-up extended `service_role` SELECT grants to `publications`, `towns`, `boards` (surfaced post-audit by cron path against cloud Supabase). Slice 5 landed `authenticated` SELECT grants on `publications`, `towns`, `boards`, `meetings`, `segments`, `memberships` paired with membership-aware RLS policies (see ## Slice 5 schema deltas below). No `anon` grants on any table beyond `_scaffold_health` — the v1 reader is private.
+Slice 2 follow-up extended `service_role` SELECT grants to `publications`, `towns`, `boards` (surfaced post-audit by cron path against cloud Supabase). Slice 5 landed `authenticated` SELECT grants on `publications`, `towns`, `boards`, `meetings`, `segments`, `memberships` paired with membership-aware RLS policies (see ## Slice 5 schema deltas below). No `anon` grants on any table beyond `_scaffold_health` — the v1 reader was private at this point. ADR 0024 later added column-scoped anon reads for `public_read` publications (Stage 7), and migration `20261212130000` dropped the `_scaffold_health` anon policy and grants (audit 2026-12-11 F17).
 
 ## Slice 3 schema deltas
 
@@ -624,7 +644,7 @@ Weights: A on `title`, B on `description`, C on `transcript_excerpt`. The semant
 - `claim_embedding_meeting()` — opens a transaction, `SELECT ... FOR UPDATE SKIP LOCKED` on a row at `status = 'embedding'` (LIMIT 1), atomic UPDATE to `status = 'embedding_inflight'`, commit, return the row plus its segments. Match Slice 4's `claim_summarizing_meeting()` shape; the segments JOIN is the only addition.
 - `complete_embedding(meeting_id uuid, segment_embeddings jsonb)` — atomically writes per-segment embeddings, advances status from `embedding_inflight` to `published`, with `WHERE status = 'embedding_inflight'` for write-side idempotency. The `segment_embeddings` argument is shaped as `[{"segment_id": "...", "embedding": [...]}, ...]`; the RPC iterates and writes per segment in a single transaction so partial writes are impossible.
 - `abandon_embedding_meeting(meeting_id uuid, error_text text)` — UPDATE from `embedding_inflight` to `failed` with `last_error` and `failed_at` set. Match Slice 3's failure-path style exactly.
-- `search_segments(query_text text, query_embedding extensions.vector(1536), match_count int, full_text_weight float default 1.0, semantic_weight float default 1.0, rrf_k int default 50)` — returns the top `match_count` segments by Reciprocal Rank Fusion, joined to parent meetings/boards/towns/publications for display context. The RPC runs with the caller's role (no `SECURITY DEFINER`); membership-aware RLS policies on segments and joined parents gate the result set. Implementation follows the Supabase hybrid-search reference pattern with RRF formula `weight_i / (rrf_k + rank_i)` per arm, summed, ordered descending.
+- `search_segments(query_text text, query_embedding extensions.vector(1536), match_count int, full_text_weight float default 1.0, semantic_weight float default 1.0, rrf_k int default 50)` — returns the top `match_count` segments by Reciprocal Rank Fusion, joined to parent meetings/boards/towns/publications for display context. The RPC runs with the caller's role (no `SECURITY DEFINER`); membership-aware RLS policies on segments and joined parents gate the result set. Implementation follows the Supabase hybrid-search reference pattern with RRF formula `weight_i / (rrf_k + rank_i)` per arm, summed, ordered descending. Since migration `20261213120000` the semantic arm drops segments at cosine distance 0.75 or more (see Stage 9). EXECUTE is granted to `authenticated` and, since ADR 0025, to `anon`.
 
 **Trigger.** `set_updated_at()` already applies to `segments` from Slice 3; the new columns are covered.
 
@@ -682,12 +702,11 @@ Email is stored lowercase, enforced by CHECK. Supabase Auth has stored `auth.use
 
 `SECURITY DEFINER`, owner `postgres`. The function body MUST be wrapped in `EXCEPTION WHEN OTHERS THEN RAISE WARNING ...; RETURN NEW;` per the CLAUDE.md §6 defensive-trigger rule — any unhandled exception inside an `auth.users` trigger rolls back the auth subsystem's INSERT and blocks signup with a misleading "Database error saving new user" response. Failure to perform the downstream side effect (membership resolution) is recoverable; blocked signup is not.
 
-Function body:
+Function body (as amended by migration `20261212120000`, audit 2026-12-11 Q2):
 
-1. Selects all matching open invitations: `email = NEW.email AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()`. Email comparison is exact-equality (no `lower()`) because both sides are lowercased.
-2. For each match: `INSERT INTO public.memberships (user_id, publication_id, role) VALUES (NEW.id, invitation.publication_id, invitation.role) ON CONFLICT (user_id, publication_id) DO NOTHING`. The ON CONFLICT clause is idempotent across re-runs and tolerates the case where a user already has a membership for that publication (e.g., previously invited via a different path).
-3. Marks each consumed invitation: `UPDATE public.invitations SET accepted_at = now() WHERE id = ANY($matched_ids)`.
-4. On any exception in steps 1–3: `RAISE WARNING 'handle_new_auth_user: failed for user_id=%, email=%, error=%', NEW.id, NEW.email, SQLERRM; RETURN NEW;`. Signup completes; the affected user lands at no-membership state; Andy can run `resolve_pending_invitations()` later to retry or correct manually.
+1. Inserts a membership for each open invitation matching the new account: `INSERT INTO public.memberships (user_id, publication_id, role) SELECT NEW.id, publication_id, role FROM public.invitations WHERE email = lower(NEW.email) AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now() ON CONFLICT (user_id, publication_id) DO NOTHING`. The ON CONFLICT clause is idempotent across re-runs and tolerates a membership that already exists.
+2. Leaves the invitation open. `accepted_at` records that the invitee has signed in, and `resolve_pending_invitations()` sets it at sign-in. The original Slice 7 trigger set it here, at account creation, so an invitation looked accepted before the invitee had opened the email.
+3. On any exception: `RAISE WARNING 'handle_new_auth_user: failed for user_id=%, email=%, error=%', NEW.id, NEW.email, SQLERRM; RETURN NEW;`. Signup completes; the affected user lands at no-membership state; `resolve_pending_invitations()` at their sign-in creates the membership, or Andy corrects it manually.
 
 **Trigger `on_auth_user_created`:**
 
@@ -709,9 +728,9 @@ create function public.resolve_pending_invitations() returns int
   as $$ ... $$;
 ```
 
-Reads `auth.uid()` and resolves the caller's email from `auth.users` directly (`SELECT email FROM auth.users WHERE id = auth.uid()`), not from `auth.jwt() ->> 'email'`. JWT claims are a point-in-time snapshot (up to 1-hour TTL by default); reading from `auth.users` ensures the current authoritative email is used even if the JWT has not yet refreshed after an email change. Consistent with ADR 0023 §"Why Option B over Options C and D." Finds matching open invitations for the calling user's email; performs the same `INSERT INTO memberships ... ON CONFLICT DO NOTHING` plus `UPDATE invitations SET accepted_at` as the trigger. Returns the count of newly-resolved invitations.
+Reads `auth.uid()` and resolves the caller's email from `auth.users` directly (`SELECT email FROM auth.users WHERE id = auth.uid()`), not from `auth.jwt() ->> 'email'`. JWT claims are a point-in-time snapshot (up to 1-hour TTL by default); reading from `auth.users` ensures the current authoritative email is used even if the JWT has not yet refreshed after an email change. Consistent with ADR 0023 §"Why Option B over Options C and D." It does two things. It inserts a membership for each of the caller's open, unexpired invitations (`ON CONFLICT DO NOTHING`), as the trigger does. Then it sets `accepted_at` on every open invitation for the caller's email whose publication the caller now has a membership in, including one that expired after the trigger created the membership. It returns the number of invitations marked accepted.
 
-Called from `apps/web/middleware.ts` on session establishment (idempotent; no-op for users with no matching open invitations). Closes the edge case where an admin invites an email whose `auth.users` row already exists (no INSERT event for the trigger to fire on) — for example, a user who signed up for an unrelated reason before being invited, or a developer's test account.
+It runs at every sign-in, from `/auth/callback` (email links), from `/login` after `signInWithPassword`, and from `AuthHashHandler` (invite and recovery links). `apps/web/src/middleware.ts` also calls it when the session cookie rotates. Each call is idempotent, logged on error, and never blocks sign-in. Besides accepting invitations, it covers an invitation to an email whose `auth.users` row already exists (no INSERT event for the trigger to fire on), such as an account created before the invitation.
 
 **Stored procedure `public.check_invite_conflicts(p_email text, p_publication_id uuid)`:**
 
@@ -724,7 +743,7 @@ create function public.check_invite_conflicts(p_email text, p_publication_id uui
   as $$ ... $$;
 ```
 
-Pre-flight conflict check called from the `invite-user` Edge Function before `inviteUserByEmail`. Returns one of `'ok'`, `'already_member'`, or `'invitation_pending'`. The `already_member` branch joins `auth.users` to `memberships` on lowercased email — this is the reason for `SECURITY DEFINER`: `auth.users` is not exposed to PostgREST under `authenticated` or `service_role` via the REST API, so the conflict check cannot be expressed as two inline queries from the Edge Function. The `invitation_pending` branch reads `public.invitations` directly. Grant: `service_role` only — the function is never called from an authenticated user surface and never returns row data, only the enum-shaped status string.
+Pre-flight conflict check called from the `invite-user` Edge Function before it writes anything. Returns the first that applies, in this order: `'invitation_pending'` (an open, unexpired invitation for this email and publication), `'already_member'`, `'existing_account'` (the email has an account but no membership here), `'ok'`. The `already_member` and `existing_account` branches read `auth.users`. The `already_member` branch joins `auth.users` to `memberships` on lowercased email — this is the reason for `SECURITY DEFINER`: `auth.users` is not exposed to PostgREST under `authenticated` or `service_role` via the REST API, so the conflict check cannot be expressed as two inline queries from the Edge Function. The `invitation_pending` branch reads `public.invitations` directly. Grant: `service_role` only — the function is never called from an authenticated user surface and never returns row data, only the enum-shaped status string.
 
 **RLS on `invitations`:**
 
@@ -849,11 +868,11 @@ The service-role key, the ASR vendor key, the embedding vendor key (`OPENAI_API_
 
 **Flow (since ADR 0028).** `/login` signs in with `signInWithPassword`. Its "Email me a sign-in link" fallback is the magic-link flow below, redirecting through `/auth/callback` to `/account/password`, where a signed-in user sets a password with `updateUser` (minimum 10 characters, set in Supabase Auth and in the form). Invite emails land on the Site URL with the session in the URL fragment (implicit flow, because `inviteUserByEmail` is admin-initiated). `AuthHashHandler` in the root layout sets the session in the browser and sends invite and recovery links to `/account/password`.
 
-**Magic-link flow.** `apps/web/src/app/login/page.tsx` calls `signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: window.location.origin + '/auth/callback' } })`. Closed signup: only emails that already have an `auth.users` row (created by `inviteUserByEmail` at invitation time) can request a magic link. Random emails entered at the login form receive a generic auth error; the form copy directs unrecognized users to contact their administrator. The user clicks the email, lands at `/auth/callback?code=…`, the route handler exchanges the code for a session via `exchangeCodeForSession`, and the Supabase cookie is written by the SSR helpers. `apps/web/middleware.ts` refreshes the session cookie on every non-asset request and additionally calls `resolve_pending_invitations()` on session establishment to resolve any open invitations whose `auth.users` row pre-existed the invitation (rare; see Slice 7 schema deltas). `POST /auth/signout` clears the cookie.
+**Magic-link flow.** `apps/web/src/app/login/page.tsx` calls `signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: window.location.origin + '/auth/callback' } })`. Closed signup: only emails that already have an `auth.users` row (created by `inviteUserByEmail` at invitation time) can request a magic link. Random emails entered at the login form receive a generic auth error; the form copy directs unrecognized users to contact their administrator. The user clicks the email, lands at `/auth/callback?code=…`, the route handler exchanges the code for a session via `exchangeCodeForSession`, and the Supabase cookie is written by the SSR helpers. The callback then calls `resolve_pending_invitations()`, as password sign-in and `AuthHashHandler` do (see Slice 7 schema deltas). `apps/web/src/middleware.ts` refreshes the session cookie on every non-asset request. `POST /auth/signout` clears the cookie.
 
 **Public read, per publication (ADR 0024).** `publications.public_read boolean not null default false` opts a single publication into anonymous reading. Anon SELECT policies on `publications`, `towns`, `boards`, `meetings`, and `segments` mirror the membership-scoped authenticated policies with the membership subquery replaced by the flag; meetings keep the `status = 'published'` gate. `search_segments` is granted to `anon` and, being SECURITY INVOKER, scopes its results through the same policies. Since ADR 0027 (2026-12-11) the four public-read policies apply to `authenticated` as well, so a signed-in non-member sees a public publication exactly as a signed-out visitor does; members' access is unchanged.
 
-The default is load-bearing: every existing and future publication is private unless someone deliberately flips the flag, so the paid, invitation-only path is what happens when nobody does anything. Turning public access off again is one `UPDATE` — no deploy, no migration. Grants to anon are column-scoped, excluding `meetings.audio_url`, `asr_transcript_id`, `transcript_url`, `last_error`, `failed_at`, and `segments.embedding`.
+The default is load-bearing: every existing and future publication is private unless someone deliberately flips the flag, so the paid, invitation-only path is what happens when nobody does anything. Turning public access off again is one `UPDATE` — no deploy, no migration. Grants to anon are column-scoped. On `meetings` they leave out `audio_url`, `asr_transcript_id`, `transcript_url`, `last_error`, `failed_at`, `ths_location_id` and `ths_stream_id`. On `boards` they leave out the ingestion settings (`youtube_channel_id`, `uploads_playlist_id`, `title_pattern`, `min_duration_seconds`, `auto_promote`, `ingest_since_days`, `ths_location_id`). `segments.search_tsv` and `segments.embedding` are granted, because `search_segments` reads them as the caller (ADR 0025). Since 2026-12-12, `authenticated` holds the same column lists on `meetings` and `boards` in place of table-wide SELECT, so a signed-in reader sees no more of a meeting or board than a signed-out one (audit 2026-12-11 F10).
 
 The signed-out root route falls through to a `public_read` publication before showing the no-access empty state, so an anonymous visitor lands on readable content rather than a dead end. Admin surfaces remain authenticated and membership-gated regardless of the flag.
 
@@ -861,9 +880,13 @@ The signed-out root route falls through to a `public_read` publication before sh
 
 Membership provisioning is invitation-based, not self-serve. The invitation lifecycle:
 
-1. An admin of a publication (or, for the initial bootstrap, Andy with service-role access) creates a pending invitation by calling the `invite-user` Edge Function. The Edge Function inserts a row into `public.invitations` (email + publication_id + role + invited_by_user_id) and calls `supabase.auth.admin.inviteUserByEmail(email)`. Supabase creates the `auth.users` row (with `email_confirmed_at = NULL`) and sends the default Supabase Invite email template.
-2. The `on_auth_user_created` trigger on `auth.users` fires at INSERT time. Its function `handle_new_auth_user()` finds open invitations matching `NEW.email`, inserts the corresponding `memberships` rows (idempotent via `ON CONFLICT DO NOTHING`), and marks the invitations `accepted_at = now()`. Membership exists in the database before the user authenticates; authentication is gated by the email-click confirmation.
-3. The invited user clicks the email link, lands at `/auth/callback`, exchanges the code for a session. RLS opens to them based on the membership row created in step 2. `resolve_pending_invitations()` runs in middleware as defense-in-depth; for the inviteUserByEmail path it is a no-op because the trigger already resolved the invitation.
+1. An admin of a publication (or, for the initial bootstrap, Andy with service-role access) creates a pending invitation by calling the `invite-user` Edge Function. The Edge Function inserts a row into `public.invitations` (email + publication_id + role + invited_by_user_id).
+   - **New email:** it calls `supabase.auth.admin.inviteUserByEmail(email)`. Supabase creates the `auth.users` row (with `email_confirmed_at = NULL`) and sends the default Supabase Invite email template.
+   - **Email that already has an account:** no email is sent, since Supabase won't invite an existing account. The form tells the admin to have the person sign in; the invitation applies at their next sign-in.
+2. For a new account, the `on_auth_user_created` trigger on `auth.users` fires at INSERT time. Its function `handle_new_auth_user()` inserts a `memberships` row for each open invitation matching the email (idempotent via `ON CONFLICT DO NOTHING`) and leaves the invitation open. Membership exists in the database before the user authenticates; authentication is gated by the email-click confirmation.
+3. The invitee follows the email link. `AuthHashHandler` sets the session and sends them to `/account/password`. At sign-in, `resolve_pending_invitations()` creates any missing membership and marks the invitation `accepted_at = now()`. RLS opens to them through the membership row.
+
+Until step 3, the admin page lists the invitation under "Invited, not signed in yet". A pending invitation for the same email and publication blocks a second one (409 `invitation_pending`). An expired one that was never accepted is revoked when the admin invites again.
 
 Schema, trigger, RPC, RLS, and grants are detailed in §"Slice 7 schema deltas" above.
 
@@ -871,8 +894,8 @@ Schema, trigger, RPC, RLS, and grants are detailed in §"Slice 7 schema deltas" 
 
 A single admin route ships at `/{publication.slug}/admin/members`. Server component, authenticated, with an additional admin-role check on the requested publication (server-side `SELECT role FROM memberships WHERE user_id = auth.uid() AND publication_id = $? AND role = 'admin'`; on no match the page returns `notFound()` to hide the route from non-admins). Page content:
 
-- Invite form: email input (validated lowercase), role selector (`reader` | `editor` | `admin`), submit. Posts via server action to the `invite-user` Edge Function with the caller's JWT.
-- Pending invitations table: rows from `invitations WHERE publication_id = $? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()`, ordered by `created_at DESC`. Columns: email, role, created_at, expires_at. RLS-filtered to the current publication's admins per the `authenticated admin select invitations` policy.
+- Invite form: email input (validated lowercase), role selector (`reader` | `editor` | `admin`), submit. A client component (`invite-form.tsx`) that posts directly to the `invite-user` Edge Function with the caller's JWT. Server Actions are not used: the Cloudflare Pages adapter did not route their POSTs (apps/web/CLAUDE.md §3).
+- "Invited, not signed in yet" table: rows from `invitations WHERE publication_id = $? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()`, ordered by `created_at DESC`. Columns: email, role, created_at, expires_at. RLS-filtered to the current publication's admins per the `authenticated admin select invitations` policy.
 
 The admin UI does NOT ship at v1: member list view (active memberships), role change UI, member removal UI, revoke pending invitation UI, resend invitation UI, audit log view. These residual surfaces stay in Backlog B4. The Slice 7 admin surface is narrowly scoped to "invite a new member and see what's pending," which is the minimum that gives the publication operator self-service ability without an admin chokepoint at Andy.
 
@@ -880,13 +903,15 @@ The admin UI does NOT ship at v1: member list view (active memberships), role ch
 
 Lives at `supabase/functions/invite-user/`. Receives `POST { email: string, role: 'reader' | 'editor' | 'admin', publication_id: uuid }`. JWT verification ENABLED at the gateway (user-facing function, not a vendor webhook). Body:
 
-1. Verify JWT, extract `auth.uid()`.
-2. Re-verify admin role server-side: `SELECT 1 FROM memberships WHERE user_id = auth.uid() AND publication_id = req.publication_id AND role = 'admin'`. Return 403 if no match. (The web layer's role check is the first gate; this is defense-in-depth — the Edge Function never trusts the web client's claim about the caller's role.)
-3. Validate input: email regex + lowercase normalization, role in the allowed set, publication_id is a uuid.
-4. Check for conflicts by calling `public.check_invite_conflicts(p_email, p_publication_id)` (RPC defined in §"Slice 7 schema deltas"). On `'already_member'` return 409 with "already a member" message; on `'invitation_pending'` return 409 with "invitation already pending" message; on `'ok'` proceed.
-5. `INSERT INTO invitations (email, publication_id, role, invited_by_user_id) VALUES (lower(req.email), req.publication_id, req.role, auth.uid())`.
-6. Call `supabase.auth.admin.inviteUserByEmail(email)` with service_role client. On vendor error, mark the just-inserted invitation `revoked_at = now()` for cleanup and return the vendor error.
+1. The gateway verifies the JWT. The function requires a `Bearer` header and validates input: email (lowercased), role in the allowed set, publication_id a uuid.
+2. Re-verify admin role with a client that runs as the caller (anon key plus the caller's JWT): resolve the caller's id with `auth.getUser()`, then `SELECT role FROM memberships WHERE user_id = <caller id> AND publication_id = req.publication_id AND role = 'admin'`. The explicit `user_id` filter is the check; RLS on `memberships` is defense in depth. Return 403 if no match. (The web layer's role check is the first gate; the Edge Function never trusts the web client's claim about the caller's role.)
+3. Check for conflicts by calling `public.check_invite_conflicts(p_email, p_publication_id)` with the service-role client. `'invitation_pending'` and `'already_member'` return 409. `'existing_account'` and `'ok'` proceed.
+4. Revoke any expired, never-accepted invitation for the same email and publication, so the partial unique index doesn't block the new one.
+5. `INSERT INTO invitations (email, publication_id, role, invited_by_user_id)` with the caller as inviter.
+6. For `'existing_account'`, return 200 with `existing_account: true` and send nothing. Otherwise call `supabase.auth.admin.inviteUserByEmail(email)`. On vendor error, mark the just-inserted invitation `revoked_at = now()` and return 502 with the vendor error.
 7. Return 200 with the invitation id.
+
+The handler lives in `handler.ts` with its clients injected; `index.ts` builds them from env. Tests run under Deno in CI (`edge-functions` job).
 
 The Edge Function is the only surface that calls `auth.admin.inviteUserByEmail` in the system. `apps/web` does not hold the service-role key and cannot call admin APIs directly — per CLAUDE.md §6's service-role boundary preserved via Edge Function intermediation.
 
@@ -897,7 +922,7 @@ The Edge Function is the only surface that calls `auth.admin.inviteUserByEmail` 
 - `inviteUserByEmail` from the `invite-user` Edge Function (admin-triggered).
 - Manual `inviteUserByEmail` or `createUser` from Andy's local script (initial bootstrap of the publication operator's admin membership).
 
-There is no public signup surface. The Stage 8 "Authenticated user with no membership row" edge case can still occur (e.g., an invitation expires before the user clicks, or an admin revokes an invitation after `auth.users` creation), but the surface area for unintended access is bounded to invited-then-revoked rather than open-to-anyone.
+There is no public signup surface. The Stage 8 "Signed-in user with no membership row" edge case can still occur (e.g., an invitation expires before the user clicks, or an admin revokes an invitation after `auth.users` creation), but the surface area for unintended access is bounded to invited-then-revoked rather than open-to-anyone.
 
 **Trigger timing note.** The `on_auth_user_created` trigger fires at `auth.users` INSERT, which for the `inviteUserByEmail` path is at invitation creation, not at the user's first click. Membership therefore exists in the database before `email_confirmed_at` is set. This is safe: the user cannot authenticate (no session, no JWT) until the magic-link click, so RLS gates remain effective. The "membership before email confirmation" ordering would only be a defect if a future audit conflated authentication (the click) with authorization (the membership row); it does not.
 
@@ -909,7 +934,7 @@ There is no public signup surface. The Stage 8 "Authenticated user with no membe
 
 # Stage 8 — Reader UI (as built)
 
-**Method.** Authenticated reader for meetings at `status = 'published'`. Single Next.js App Router app on Cloudflare Pages, reading Supabase via the SSR client. Read-only surface; no write paths or pipeline triggers from the reader. Stage 7 auth scaffold is reused — middleware refreshes the session cookie on every non-asset request, the SSR helper reads it.
+**Method.** Reader for meetings at `status = 'published'`. Members read their own publication. Signed-out visitors and signed-in non-members read publications flagged `public_read` (ADR 0024, ADR 0027). Single Next.js App Router app on Cloudflare Pages, reading Supabase via the SSR client. Read-only surface; no write paths or pipeline triggers from the reader. Stage 7 auth scaffold is reused — middleware refreshes the session cookie on every non-asset request, the SSR helper reads it.
 
 **URL structure.** Tenant-explicit from day one. The publication slug appears in every reader URL even though one publication is configured at v1, so existing URLs do not need to rewrite when a second tenant ships.
 
@@ -942,7 +967,7 @@ The hybrid layout matches the locked product decision: summary at top, chaptered
 
 **YouTube embed pattern.** As built, one sticky player per meeting page. Each agenda item's play button remounts the iframe with that segment's `?start={start_time_seconds}`, rather than seeking through JS-driven `seekTo` (`apps/web/CLAUDE.md` §5). This replaced the original one-iframe-per-segment design, which loaded ~30–40 players on page open. Per `kb_video-timestamp-linking-ux_2026-04-29_v1` (parts: `implementation-patterns`, `tos-findings`, `ux-reference`): the `?start=` parameter is documented and reliable, and the IFrame API ready handshake required for `seekTo` adds implementation surface that the V1 verification-surface intent does not need. `?start=` resolves within ~2 seconds of the requested timestamp due to keyframe alignment; segment boundaries are already approximate at the ~30-second granularity the segmenter produces, so the keyframe drift is within tolerance.
 
-**B3 — YouTube unavailability handling.** The iframe is wrapped in a client component that listens for IFrame API `onError` events. On codes 100 (video removed), 101/150 (embedding disabled by owner), or 153 (live stream unavailable; rare for our corpus), the wrapper renders a fallback panel in place of the bare YouTube error UI: a status line ("Video unavailable"), the segment's `transcript_excerpt` un-collapsed (it becomes the only content surface), and a link to the YouTube watch page (which can still work when embedding is disabled — the user can verify directly). The wrapper does not mutate the database; only the player surface degrades. Per `kb_video-timestamp-linking-ux_2026-04-29_v1_youtube-unavailability`, the IFrame API does not distinguish "removed" from "made private," so the fallback copy stays generic.
+**B3 — YouTube unavailability handling.** The iframe is wrapped in a client component that listens for IFrame API `onError` events. On codes 100 (video removed), 101/150 (embedding disabled by owner), or 153 (player configuration error: the embed request carried no HTTP Referer or other client identification, a fault on our side rather than the video's), the wrapper renders a fallback panel in place of the bare YouTube error UI: a status line ("Video unavailable"), the segment's `transcript_excerpt` un-collapsed (it becomes the only content surface), and a link to the YouTube watch page (which can still work when embedding is disabled — the user can verify directly). The wrapper does not mutate the database; only the player surface degrades. Per `kb_video-timestamp-linking-ux_2026-04-29_v1_youtube-unavailability`, the IFrame API does not distinguish "removed" from "made private," so the fallback copy stays generic.
 
 **Town Hall Streams player (ADR 0026).** THS has no embeddable player with a start parameter, so THS meetings play the stored master playlist in one persistent `<video>` element. CORS on THS playlists and segments is `*`.
 
@@ -950,21 +975,21 @@ The hybrid layout matches the locked product decision: summary at top, chaptered
 - **Seeking:** agenda play buttons and `#segment-` links set `currentTime` to the segment start. They don't remount, because HLS has no `?start=` equivalent and a remount would re-fetch the manifest and rebuffer.
 - **Dead stream:** when the manifest fails to load (retention expiry, takedown), the player is replaced by a fallback panel mirroring B3. It reads "Source video no longer available on Town Hall Streams" and shows the cued timestamp, the cued excerpt and a link to the THS page. The agenda keeps printing each item's timestamp; the transcript, summary and excerpts stay readable. Searsport's archive keeps about 14.5 months, so this state is expected for older Searsport meetings.
 
-**Auth integration.** Reuses Stage 7 wiring. `apps/web/middleware.ts` refreshes the Supabase session cookie on every non-asset request and redirects unauthenticated requests to `/login` from any route outside `/login`, `/auth/callback`, and Next.js asset paths. Server components read via `createServerClient` from `@supabase/ssr`; client components are used only where interactivity demands (the iframe-error wrapper, the optional collapsed-transcript toggle).
+**Auth integration.** Reuses Stage 7 wiring. `apps/web/src/middleware.ts` refreshes the Supabase session cookie on every non-asset request. It redirects to `/login` only for admin routes (`/{publication.slug}/admin/*`) requested without a session. Reader routes and search fall through and RLS decides what each reader sees (ADR 0024, ADR 0027). The file must sit under `src/`: at `apps/web/middleware.ts` Next.js ignores it without a warning, which left production without middleware until 2026-08-09 (apps/web/CLAUDE.md §3). Server components read via `createServerClient` from `@supabase/ssr`; client components are used only where interactivity demands (the iframe-error wrapper, the optional collapsed-transcript toggle).
 
 **RLS expansion (Stage 5 pass 2 partial).** Adds membership-aware `authenticated` SELECT policies + matching table-level GRANTs on `publications`, `towns`, `boards`, `meetings`, `segments`, `memberships`. Policy shapes are detailed in §"Slice 5 schema deltas" above. Membership-aware in shape, flat in effect at single-tenant config: every authenticated user has one membership row, so the JOIN resolves to the same publication for everyone. The shape is the load-bearing piece — when a second tenant ships, the boundary already does the right thing without policy rewrite.
 
 **Bootstrap and edge cases.**
 
-- Authenticated user with no membership row: reader pages render empty. No auto-grant on signup; the invitation-based path established in Slice 7 is the sole provisioning route. Andy bootstraps the publication operator's admin membership via a one-shot SQL `INSERT INTO invitations` plus `inviteUserByEmail` script invocation; after that bootstrap, all further invitations flow through the `/{publication.slug}/admin/members` admin UI. Bulk CSV invite remains in Backlog B8.
+- Signed-in user with no membership row: sees the `public_read` publications, as a signed-out visitor does (ADR 0027), and nothing private. No auto-grant on signup; the invitation-based path established in Slice 7 is the sole provisioning route. Andy bootstraps the publication operator's admin membership via a one-shot SQL `INSERT INTO invitations` plus `inviteUserByEmail` script invocation; after that bootstrap, all further invitations flow through the `/{publication.slug}/admin/members` admin UI. Bulk CSV invite remains in Backlog B8.
 - Direct URL access to a `meetings.id` at `status != 'published'`: 404. RLS hides the row from the SSR client; the page renders the standard not-found surface.
-- Direct URL with a publication/town/board slug the user has no membership for: 404 on the same RLS path.
+- Direct URL with a slug in a private publication the user has no membership for: 404 on the same RLS path.
 - Direct URL to `/{publication.slug}/admin/members` by a non-admin authenticated user: 404 via `notFound()` (per the admin-role check in the page's server component; the RLS policy on `invitations` is the defense-in-depth boundary, the explicit check is the contract-level boundary). The 404 is indistinguishable from a route that doesn't exist, which is the intended behavior for surfaces a non-admin should not know about.
 
 **Failure modes.**
 
 - Empty segments list on a published meeting: renders the summary alone with a note that no segments are available. Should not occur post-Slice-3 (the segmenter writes ≥1 segment or fails the row); guarded so a partial-write edge case does not break the page.
-- Transient Supabase auth-refresh failure mid-page: middleware catches, redirects to `/login`. The user re-authenticates and lands back at the requested URL via the `redirectTo` param.
+- Transient Supabase auth-refresh failure mid-page: on an admin route, middleware redirects to `/login` and the user lands back at the requested URL via the `redirectTo` param. On a reader route the request continues as signed out, and RLS serves the public view.
 - YouTube iframe error: B3 fallback above.
 - THS stream unavailable: the Town Hall Streams dead-stream panel above.
 - Segment ordering anomaly (duplicate `sequence_order`): rendered in `(sequence_order, id)` order to keep the page deterministic across loads.
@@ -973,17 +998,19 @@ The hybrid layout matches the locked product decision: summary at top, chaptered
 
 **Cost expectation at v1 scale.** Cloudflare Pages free tier covers the reader. Supabase reads are RLS-filtered SELECTs against indexed columns; no new vendor cost. Magic-link emails on the built-in tier are free within the rate cap; custom SMTP via Resend is ~$0/month at the small allowlist size (Resend's free tier is 100 emails/day, well above v1 need).
 
-**Locked decisions.** ADR 0020 — "Reader UI v1 ships without search." Status moves to "Superseded by Slice 6" when Slice 6 ships (the search slice referenced by ADR 0020's revisit trigger). Until that transition, ADR 0020 governs the reader-without-search shape.
+**Locked decisions.** ADR 0020 — "Reader UI v1 ships without search." Superseded by Slice 6, which shipped search (Stage 9).
 
 ---
 
 # Stage 9 — Search (as scoped)
 
-**Method.** Hybrid keyword + semantic search across `segments` of published meetings, scoped to the user's publication via existing RLS. Lexical arm uses Postgres native FTS (`tsvector` GIN, `ts_rank_cd` cover-density ranking). Semantic arm uses pgvector with OpenAI `text-embedding-3-small` (1536 dims, native). Both arms are fused in SQL via Reciprocal Rank Fusion inside the `search_segments` RPC.
+**Method.** Hybrid keyword + semantic search across `segments` of published meetings. RLS scopes results to the publications the caller can read: their memberships plus any `public_read` publication. Results are not filtered to the publication in the URL; with one configured tenant the two are the same. Lexical arm uses Postgres native FTS (`tsvector` GIN, `ts_rank_cd` cover-density ranking). Semantic arm uses pgvector with OpenAI `text-embedding-3-small` (1536 dims, native). Both arms are fused in SQL via Reciprocal Rank Fusion inside the `search_segments` RPC.
+
+**Semantic distance cut-off.** The semantic arm keeps only segments under cosine distance 0.75 from the query embedding (migration `20261213120000`, audit 2026-12-11 F2). Before it, the nearest segments came back for any query, nonsense included, so the empty state and a short result list never happened. 0.75 was measured on the production corpus on 2026-12-13 (212 segments): on-topic queries (budget, road, school, snow plowing, zoning variance, fire department, sewer, property tax) had a nearest segment at 0.540–0.741, and off-topic ones at 0.748–0.848. Five of six off-topic queries return nothing; "sewer" keeps its one match at 0.741. The keyword arm has no cut-off. The value belongs to `text-embedding-3-small`, so changing the embedding model (ADR 0022) means measuring it again.
 
 The pattern follows Supabase's published hybrid-search reference (`supabase.com/docs/guides/ai/hybrid-search`) with two material adjustments: native 1536 dimensions (rather than the Matryoshka-truncated 512 used in Supabase's example) and weighted `tsvector` segments (A/B/C across title/description/transcript_excerpt) rather than a single unweighted content field.
 
-**URL structure.** Single new authenticated route, publication-scoped per Stage 8 convention:
+**URL structure.** Single new route, publication-scoped per Stage 8 convention, readable signed out on a `public_read` publication:
 
 ```
 /{publication.slug}/search                                          search input + results
@@ -997,16 +1024,16 @@ The page is a server component that reads `searchParams.q`, calls the Edge Funct
 - Search input at the top. Submit via form action (GET) so the query lives in the URL and back-navigation works.
 - Result cards, ranked by RRF score. Each card shows: town name / board name / `meeting_date` / meeting title / segment title / `marker_type` badge / a snippet from `transcript_excerpt` (no `ts_headline` highlighting at v1; the snippet is the leading characters truncated). Click target = existing meeting page with a segment-id anchor.
 - "Show more" link appears when result count is at the configured `match_count` boundary. No deeper pagination at v1.
-- Empty-state copy when the query returns no results.
+- Empty-state copy ("No agenda items matched. Try different words.") when the query returns no results.
 
-**Edge Function `search`.** Lives at `supabase/functions/search/`. Receives `POST { query: string, match_count?: number }`. Verifies the caller's JWT (not disabled — distinct from `asr-webhook` which is a vendor callback). Embeds the query via OpenAI `text-embedding-3-small`, then calls the `search_segments` RPC server-side with the user's JWT passed through (so RLS gates results), supplying both the query string for the lexical arm and the embedding for the semantic arm. Returns the result set. Single round trip from the browser.
+**Edge Function `search`.** Lives at `supabase/functions/search/`. Receives `POST { query: string, match_count?: number }`. JWT verification stays on at the gateway (distinct from `asr-webhook`, a vendor callback): the token is the signed-in reader's session JWT, or the anon key for a signed-out reader. Embeds the query via OpenAI `text-embedding-3-small`, then calls the `search_segments` RPC with that token passed through, so it runs as `anon` or `authenticated` and RLS gates results. It supplies both the query string for the lexical arm and the embedding for the semantic arm, and returns the result set. Its only caller is `supabase.functions.invoke('search')` in the search page's server component, so it has no CORS handling (apps/web/CLAUDE.md §3).
 
 The Edge Function is the only surface that holds `OPENAI_API_KEY` at query time. The worker holds the same key at index time. The web app holds neither and depends on the Edge Function for query embedding.
 
 **Embedding pipeline (worker side).** New `apps/worker/src/embedding/` handler picks up `embedding` rows via `claim_embedding_meeting()`, generates one embedding per segment via OpenAI (model `text-embedding-3-small`, dimensions 1536 native), writes via `complete_embedding`, advances the row to `published`. Failure path uses `abandon_embedding_meeting` to set `failed` with `last_error`. Failure modes mirror Stage 6:
 
 - OpenAI API timeout, 429, or 5xx: worker retries up to 3× with exponential backoff (1s, 4s, 16s); honors `retry-after` headers when present. After exhaustion, the row fails.
-- Length-bound coverage: `text-embedding-3-small` has an 8,192 token input cap. v1 inputs are structurally bounded by `TITLE_MAX_LEN + DESCRIPTION_MAX_LEN + TRANSCRIPT_EXCERPT_MAX_LEN` (set in `packages/shared/src/embedding/inputs.ts`), well under 8K tokens via the ~4-char-per-token proxy. The structural bound is the operative contract. Revisit if any of those constants is raised or the embedding model is changed.
+- Length-bound coverage: `text-embedding-3-small` has an 8,192 token input cap. v1 inputs are structurally bounded by `TITLE_MAX_LEN` (120) + `DESCRIPTION_MAX_LEN` (1000), both in `packages/shared/src/segmentation/schemas.ts`, + `TRANSCRIPT_EXCERPT_MAX_LEN` (500, in `apps/worker/src/pipeline/segment.ts`): about 1,620 characters, roughly 400 tokens by the ~4-char-per-token proxy, far under 8K. `DESCRIPTION_MAX_LEN` went from 500 to 1000 in #28; the bound still holds. The structural bound is the operative contract. Revisit if any of those constants is raised or the embedding model is changed.
 - Empty `segments` array at pickup: handler fails the row before any API call. Should not occur post-Slice-3.
 - Response-shape validation: each returned embedding is Zod-validated for length (must equal 1536) and element type (number) before persistence.
 
@@ -1015,17 +1042,17 @@ The Edge Function is the only surface that holds `OPENAI_API_KEY` at query time.
 **Search query flow.**
 
 1. User navigates to `/{publication.slug}/search?q=...`.
-2. Server component constructs the Edge Function request with the user's JWT in the Authorization header (forwarded from the SSR session) and the query in the POST body.
-3. Edge Function verifies JWT, calls OpenAI embeddings, calls `search_segments` RPC server-side (passing the caller's JWT), returns results.
+2. Server component calls the Edge Function through the SSR client, which sends the session's JWT (or the anon key when signed out) in the Authorization header and the query in the POST body.
+3. The gateway verifies the token; the function calls OpenAI embeddings, calls `search_segments` RPC server-side (passing the caller's JWT), returns results.
 4. Server component renders the results list.
 
-The `search_segments` RPC runs as the caller's role, so the membership-aware RLS policies on `segments` and joined parent tables (`meetings`, `boards`, `towns`, `publications`) gate the result set. A user without a membership row sees an empty result set.
+The `search_segments` RPC runs as the caller's role, so the membership-aware RLS policies on `segments` and joined parent tables (`meetings`, `boards`, `towns`, `publications`) gate the result set. A reader without a membership sees segments from `public_read` publications only.
 
 **Failure modes (UI surface).**
 
 - Edge Function 500 or timeout: page renders an error state with retry affordance.
 - Empty results: empty-state copy ("No segments matched. Try different keywords.").
-- User has no membership: results are RLS-filtered to empty; UI renders the same empty-state copy.
+- Reader with no membership: results come from `public_read` publications only, as for a signed-out reader (ADR 0027).
 
 **Out of scope at Slice 6.**
 
@@ -1039,7 +1066,7 @@ The `search_segments` RPC runs as the caller's role, so the membership-aware RLS
 
 **Cost expectation at v1 scale.** Backfill: <$0.01 at current corpus (single-digit published meetings, low-hundreds of segments, ~500 tokens per segment input). Recurring: ~$0.01/week per board ongoing at steady-state ingest. Query-time embeddings: ~$0.000002 per query at typical query length (well below 100 tokens). At any realistic v1 query volume, OpenAI cost is dominated by indexing, and indexing is negligible.
 
-**Locked decisions.** ADR 0021 — Hybrid search via Postgres FTS + pgvector + SQL RRF. ADR 0022 — OpenAI text-embedding-3-small via Edge Function for query embedding. ADR 0020 — Reader UI v1 ships without search → status updates to `Superseded by Slice 6` when Slice 6 ships.
+**Locked decisions.** ADR 0021 — Hybrid search via Postgres FTS + pgvector + SQL RRF. ADR 0022 — OpenAI text-embedding-3-small via Edge Function for query embedding. ADR 0020 — Reader UI v1 ships without search, superseded by Slice 6.
 
 ---
 

@@ -48,3 +48,11 @@ transcript JSON, writes it to Storage, and advances state to
   conditional `WHERE status = 'transcribing'` update are all
   load-bearing for correctness; codified in SPEC.md Stage 2.
 - Revisit: never expected at v1 scale.
+
+## Amendment (2026-12-14, audit 2026-12-11 F25)
+
+The "only surface holding both keys" consequence is out of date. The
+worker also holds `ASR_VENDOR_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY`
+(it submits to AssemblyAI and writes as service role); SPEC.md's secrets
+matrix is the reference. The decision stands: the receiver is an Edge
+Function, and the web app stays on the anon key.

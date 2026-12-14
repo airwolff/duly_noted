@@ -279,3 +279,16 @@ memberships WHERE user_id = auth.uid())` subquery costly, migrating
 - Auth-options KB synthesis (`kb_auth-options-small-newsroom_2026-04-29_v1_section-D5-admin.xml`)
   — `inviteUserByEmail` admin API documentation, Supabase Auth's
   intentional non-coverage of multi-tenant invitation flows.
+
+## Amendment (2026-12-14, audit 2026-12-11 F7, Q2)
+
+- **Middleware path.** The middleware is `apps/web/src/middleware.ts`.
+  At `apps/web/middleware.ts`, as written above, Next.js ignores it in a
+  `src/` layout without a warning; it never ran in production until it
+  moved on 2026-08-09 (apps/web/CLAUDE.md §3).
+- **When an invitation is accepted.** Since migration `20261212120000`
+  the trigger creates the membership but leaves the invitation open.
+  `resolve_pending_invitations()` marks it accepted when the invitee
+  signs in, from `/auth/callback`, password sign-in and `AuthHashHandler`
+  as well as the middleware. SPEC.md §"Slice 7 schema deltas" has the
+  current behavior.

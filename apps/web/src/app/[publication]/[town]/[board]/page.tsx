@@ -21,9 +21,9 @@ export default async function BoardPage({
   if (!chain) notFound();
 
   // Count segments client-side from their ids. PostgREST's `segments(count)`
-  // needs table-level SELECT on segments, and anon only holds column-level
-  // grants (embedding is withheld), so the aggregate fails with 42501 for
-  // signed-out readers on a public_read publication (ADR 0024).
+  // needs table-level SELECT on segments, and anon holds column-level
+  // grants only (ADR 0024, 0025), so the aggregate fails with 42501 for
+  // signed-out readers on a public_read publication.
   const { data: rawMeetings } = await supabase
     .from('meetings')
     .select('id, title, meeting_date, duration_seconds, summary, segments(id)')

@@ -19,32 +19,40 @@ duly-noted/
 │   └── worker-cron/   Node/TS scheduled job. Deploys to Render Cron Job.
 │                      Triggered on a schedule, exits when done.
 ├── packages/
-│   ├── db/            Supabase client factory, generated types,
-│   │                  migration helpers, RLS-aware query helpers.
+│   ├── db/            Supabase client factories, the hand-maintained
+│   │                  Database types, DB test helpers and tests.
 │   └── shared/        Zod schemas, prompt templates, segmentation logic,
 │                      domain types, LLM-side helpers.
 ├── supabase/
 │   ├── migrations/    SQL migrations. Append-only.
 │   ├── functions/     Edge Functions (Deno runtime). Vendor webhook
 │   │                  receivers and other DB-adjacent serverless logic.
+│   ├── roles.sql      Local only: sets cloud's default privileges
+│   │                  before migrations run (§6).
 │   ├── seed.sql       Local-dev seed data.
 │   └── config.toml    Supabase CLI config.
+├── scripts/           check-edge-functions.sh (Deno checks) and
+│                      smoke-prod.ts (production smoke check). Outside
+│                      the workspaces, so pnpm lint/typecheck skip them.
 ├── docs/
 │   ├── adr/           Architecture decision records, one file per decision.
 │   ├── audits/        Post-session audit reports + _known-non-issues.md.
+│   ├── qa/            Reader QA checklist (pnpm smoke covers part of it).
 │   └── workflows/     Process docs (build-cycle.md and equivalents).
+├── render.yaml        Render blueprint for the worker and cron.
 ├── SPEC.md            Product + architecture spec. Source of truth.
 └── CLAUDE.md          This file.
 ```
 
 Shared code rule: if a type or helper is touched by more than one app, it lives in `packages/db` (if it touches the database) or `packages/shared` (otherwise). Do not import across apps. Do not import from one app into another's tests.
 
-Edge Functions in `supabase/functions/` run on Deno and have their own dependency surface. They may import from `packages/shared` only if the import is Deno-compatible (no Node-only built-ins). Generated DB types from `packages/db` are safe to consume. The working pattern is `supabase/functions/search` importing `packages/shared/src/embedding/` (B9):
+Edge Functions in `supabase/functions/` run on Deno and have their own dependency surface. They may import from `packages/shared` only if the import is Deno-compatible (no Node-only built-ins). The `Database` types from `packages/db` are safe to consume. The working pattern is `supabase/functions/search` importing `packages/shared/src/embedding/` (B9), and `asr-webhook` importing `packages/shared/src/asr.ts`:
 
 - **Import by relative path.** The function imports the module by relative path with its `.ts` extension.
 - **Use `.ts` extensions inside the module.** Deno does not map `.js` to `.ts`. `rewriteRelativeImportExtensions` in `tsconfig.base.json` turns them back into `.js` in `dist`.
 - **Map bare specifiers in the function's `deno.json`.** For example, `zod` maps to `npm:zod@<version>`.
-- **Deploy with `--use-api`.** It uploads files from outside `supabase/functions`; the Docker bundler does not.
+- **Deploy with `--use-api`.** It uploads files from outside `supabase/functions`; the Docker bundler does not. Every function deploys this way.
+- **Keep the handler testable.** Each function's logic lives in `handler.ts` as `createHandler(deps)`, with its clients, secrets and `fetch` passed in; `index.ts` only reads env and calls `Deno.serve`. Tests (`handler.test.ts`, Deno's `node:assert`) run with no permissions in the CI `edge-functions` job, or locally with `pnpm functions:check`.
 
 ---
 
@@ -56,7 +64,7 @@ Edge Functions in `supabase/functions/` run on Deno and have their own dependenc
 - Web: Next.js (App Router) on Cloudflare Pages via `@cloudflare/next-on-pages`.
 - Worker: plain Node/TS service on Render Background Worker (Starter, $7/mo). Custom Dockerfile because yt-dlp + ffmpeg are required.
 - Cron: plain Node/TS service on Render Cron Job. Same package layout as `apps/worker`, separate entrypoint, separate deploy.
-- DB / Auth / Storage: Supabase Pro. Postgres with RLS on every exposed table. pgvector for the search semantic arm (Slice 6).
+- DB / Auth / Storage: Supabase, on the Free plan (SPEC.md §Fixed cost lists its limits). Postgres with RLS on every exposed table. pgvector for the search semantic arm (Slice 6).
 - Auth: Supabase email + password, with the email (magic) link as the fallback (ADR 0028). Invite-only: sign-ups are closed. No OAuth at v1. Session middleware in `apps/web` validates the Supabase session cookie on every request.
 - ASR vendor: AssemblyAI. Async + webhook callback to a Supabase Edge Function.
 - LLM vendor: Anthropic Claude (Opus 4.7 for segmentation and summarization). Called from `apps/worker`.
@@ -90,6 +98,7 @@ pnpm -F worker dev                 # local worker (tsx watch)
 pnpm -F worker start               # production worker entrypoint
 pnpm -F worker-cron start          # one-shot cron entrypoint (also runs locally)
 pnpm smoke [base-url]              # read-only production smoke check (docs/qa/reader-checklist.md)
+pnpm functions:check               # deno check, lint and test every Edge Function (needs Deno)
 supabase start                     # local Postgres + Studio + Edge Functions runtime
 supabase migration new <n>         # create a migration
 supabase db reset                  # rebuild local DB from migrations + seed
@@ -99,17 +108,17 @@ supabase secrets set KEY=value     # set a secret on the Supabase project for Ed
 docker build -f apps/worker/Dockerfile -t duly-noted-worker .  # build the worker container locally (run from repo root)
 ```
 
-Always run `pnpm -r typecheck && pnpm -r test && pnpm -r lint && pnpm format:check` before declaring a task done.
+Always run `pnpm -r typecheck && pnpm -r test && pnpm -r lint && pnpm format:check` before declaring a task done, plus `pnpm functions:check` when `supabase/functions/` or a module it imports changed.
 
 ---
 
 ## 4. Code style
 
 - 2-space indentation. No tabs.
-- File and directory names: `kebab-case.ts` for files, `kebab-case/` for directories. React components: `PascalCase.tsx`.
+- File and directory names: `kebab-case.ts` for files, `kebab-case/` for directories. React component files are kebab-case too (`search-input.tsx`); the component they export is `PascalCase` (`SearchInput`).
 - Type names: `PascalCase`. Variables and functions: `camelCase`. Constants: `SCREAMING_SNAKE_CASE` only for true module-level constants.
 - One default export max per file. Prefer named exports.
-- Imports: absolute via `@/` alias inside an app or package; relative across nothing. No deep cross-app imports — go through `packages/db` or `packages/shared`.
+- Imports: the `@/` alias inside `apps/web`, the only workspace that defines it. Packages and the Node apps use relative imports, with `.ts` extensions where §1 requires them for Deno. No deep cross-app imports — go through `packages/db` or `packages/shared`.
 - No `any`. Use `unknown` plus narrowing or define the type. If `any` is genuinely needed, add a one-line comment explaining why.
 - No `enum`. Use string literal unions or `as const` objects.
 - React: server components by default in `apps/web`. Client components require an explicit reason and a `// client:` comment naming it (interactivity, browser API, etc.).
@@ -124,7 +133,7 @@ Always run `pnpm -r typecheck && pnpm -r test && pnpm -r lint && pnpm format:che
 - One vertical slice per session. Slice boundaries are listed in `SPEC.md`. Use `/clear` between slices.
 - Conventional Commits. `feat:`, `fix:`, `chore:`, `refactor:`, `docs:`, `test:`. Scope optional.
 - Branch from `main`. PR previews on Cloudflare. Merge squashes to `main`.
-- Before opening a PR: `pnpm -r typecheck && pnpm -r test && pnpm -r lint && pnpm format:check` must pass locally.
+- Before opening a PR: `pnpm -r typecheck && pnpm -r test && pnpm -r lint && pnpm format:check` must pass locally, and `pnpm functions:check` when Edge Function code changed.
 - Migrations are append-only. Never edit a migration that has been merged. Add a new one.
 - When adding an external dependency, justify it in the PR description. Default to standard library or existing deps.
 - When you are about to add a new vendor key or API surface, check `SPEC.md` first — the architecture may already specify a different path.
@@ -161,13 +170,13 @@ Always run `pnpm -r typecheck && pnpm -r test && pnpm -r lint && pnpm format:che
   - **Validation:** every scraped value (ids, title, date, URLs, `#EXTINF` durations) is Zod-validated. A layout change must throw and insert nothing.
   - **Requests:** use a generic User-Agent with no project or personal identifiers.
 - THS discovery and extraction never go through the residential proxy (`YT_DLP_PROXY_URL`). Full-video pulls at per-GB proxy rates are a cost-model change that needs Andy's approval. If THS blocks Render's IPs, stop and raise it.
-- yt-dlp version is pinned in `apps/worker/Dockerfile` via build arg. ffmpeg version comes from the pinned base image. Bumps are intentional commits, not lockfile drift.
+- yt-dlp version is pinned in `apps/worker/Dockerfile` via build arg; bumps are intentional commits, not lockfile drift. ffmpeg is not pinned: it is Debian bookworm's package on the `node:24-bookworm-slim` tag, so a rebuild can pick up Debian point releases.
 - All worker queue reads use `SELECT ... FOR UPDATE SKIP LOCKED` followed by an atomic `UPDATE meetings SET status = ...` on the locked row. Read-then-write without the lock is a bug.
 - Do not commit `.env*` files except `.env.example`. Real secrets live in Cloudflare, Render, and Supabase dashboards.
 - LLM outputs are untrusted input. Validate with Zod before writing to the database. Never `JSON.parse` an LLM response into a typed value without validation. Anthropic structured outputs guarantee schema conformance via constrained decoding but do not guarantee factual accuracy or enforce length/range bounds — Zod still runs on every parsed object and is the only place schema-extra constraints (`minLength`, `maxLength`, `minimum`, `maximum`) are enforced.
 - Embedding-API responses are also untrusted input. Validate the response shape (array of arrays of numbers, expected length per vector) with Zod before persisting. Reject any embedding whose length does not match the configured dimensions for the model in use.
 - Triggers on `auth.users` must wrap their entire function body in `BEGIN ... EXCEPTION WHEN OTHERS THEN RAISE WARNING 'function-name: failed, error: %', SQLERRM; RETURN NEW; END;`. A raised exception inside an `auth.users` trigger rolls back the auth subsystem's INSERT and blocks signup, surfacing as a misleading "Database error saving new user" response. Failure to perform the trigger's downstream side effect (e.g., membership resolution from a pending invitation) is recoverable — the user lands at no-membership state and an admin can resolve manually. Blocked signup is not recoverable. The `RAISE WARNING` is the observability surface: failures appear in Supabase Postgres logs without raising. Audits must verify trigger functions defined on `auth.users` include this wrapper.
-- User-mutating admin operations that require service-role privileges (e.g. `auth.admin.inviteUserByEmail`, `auth.admin.createUser`, `auth.admin.deleteUser`) execute in a Supabase Edge Function, never in `apps/web` server actions or route handlers. The web layer forwards the user's JWT to the Edge Function; the Edge Function re-verifies the caller's authorization (admin role membership against the requested publication, etc.) via a service-role-scoped query before invoking the privileged call. This preserves the cross-surface lock that `SUPABASE_SERVICE_ROLE_KEY` is never present in Cloudflare Pages env. The pattern matches the existing `asr-webhook` and `search` Edge Functions' surface placement; a new `invite-user` Edge Function lands with Slice 7.
+- User-mutating admin operations that require service-role privileges (e.g. `auth.admin.inviteUserByEmail`, `auth.admin.createUser`, `auth.admin.deleteUser`) execute in a Supabase Edge Function, never in `apps/web` server actions or route handlers. The web layer forwards the user's JWT to the Edge Function; the Edge Function re-verifies the caller's authorization (admin role membership against the requested publication, etc.) before invoking the privileged call. It runs that check as the caller (anon key plus the forwarded JWT) with an explicit `user_id` filter on the caller's id; RLS is defense in depth. This preserves the cross-surface lock that `SUPABASE_SERVICE_ROLE_KEY` is never present in Cloudflare Pages env. The pattern matches the existing `asr-webhook` and `search` Edge Functions' surface placement; a new `invite-user` Edge Function lands with Slice 7.
 - Cost discipline: this project runs on a tight budget. Before adding a service, dependency, or paid tier, confirm the cost impact against the figures in `SPEC.md`. If it changes the cost model, update `SPEC.md` in the same PR.
 
 ---
