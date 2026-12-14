@@ -11,7 +11,7 @@ import {
   type SummaryPromptSegment,
 } from '@duly-noted/shared';
 import type { CallStructured } from './anthropic.js';
-import { markFailed } from './fail.js';
+import { failRun, type FailOutcome } from './fail.js';
 import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
 
 /**
@@ -35,7 +35,7 @@ const SUMMARY_MAX_OUTPUT_TOKENS = 8192;
 export type SummarizeOutcome =
   | { kind: 'idle' }
   | { kind: 'summarized'; meetingId: string }
-  | { kind: 'failed'; meetingId: string; message: string };
+  | FailOutcome;
 
 export interface SummarizeDeps {
   supabase: SupabaseClient<Database>;
@@ -178,7 +178,6 @@ export async function runSummarizationOnce(deps: SummarizeDeps): Promise<Summari
     return { kind: 'summarized', meetingId: meeting.id };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await markFailed(deps.supabase, meeting.id, message);
-    return { kind: 'failed', meetingId: meeting.id, message };
+    return failRun(deps.supabase, meeting.id, message, 'summarizing_inflight');
   }
 }

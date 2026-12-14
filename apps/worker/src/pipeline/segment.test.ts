@@ -6,7 +6,7 @@ import { runSegmentationOnce } from './segment.js';
 
 interface UpdateCall {
   patch: Record<string, unknown>;
-  filter: { column: string; value: string };
+  filters: { column: string; value: string }[];
 }
 
 interface RpcCall {
@@ -18,6 +18,8 @@ interface StubOptions {
   claimRow: { id: string; transcript_url: string | null; duration_seconds: number | null } | null;
   transcriptJson: string;
   completeError?: string;
+  // The row left its claimed status before markFailed ran.
+  rowMoved?: boolean;
   downloadError?: string;
 }
 
@@ -65,9 +67,26 @@ function makeStubClient(options: StubOptions): {
       return {
         update(patch: Record<string, unknown>) {
           return {
-            eq(column: string, value: string) {
-              updateCalls.push({ patch, filter: { column, value } });
-              return Promise.resolve({ error: null });
+            eq(idColumn: string, id: string) {
+              return {
+                eq(statusColumn: string, status: string) {
+                  return {
+                    select() {
+                      updateCalls.push({
+                        patch,
+                        filters: [
+                          { column: idColumn, value: id },
+                          { column: statusColumn, value: status },
+                        ],
+                      });
+                      return Promise.resolve({
+                        data: options.rowMoved ? [] : [{ id }],
+                        error: null,
+                      });
+                    },
+                  };
+                },
+              };
             },
           };
         },
@@ -258,6 +277,37 @@ describe('runSegmentationOnce', () => {
     if (outcome.kind === 'failed') {
       expect(outcome.message).toBe('step 2 returned end_token [T0] before start_token [T2]');
     }
+  });
+
+  it('reports lost, not failed, when the row left chaptering before complete', async () => {
+    const { client, updateCalls } = makeStubClient({
+      claimRow: {
+        id: 'meeting-7',
+        transcript_url: 'meetings/meeting-7/transcript.json',
+        duration_seconds: 600,
+      },
+      transcriptJson: synthTranscript,
+      completeError: 'complete_segmentation: meeting meeting-7 not in chaptering state',
+      rowMoved: true,
+    });
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }] })
+      .mockResolvedValueOnce({ end_token: '[T2]' })
+      .mockResolvedValueOnce({ title: 'Budget', description: 'Discussion of the budget.' });
+
+    const outcome = await runSegmentationOnce({ supabase: client, callStructured });
+
+    expect(outcome.kind).toBe('lost');
+    if (outcome.kind === 'lost') {
+      expect(outcome.message).toMatch(/not in chaptering state/);
+    }
+    // The failure write was attempted only for a row still in chaptering.
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0]!.filters).toEqual([
+      { column: 'id', value: 'meeting-7' },
+      { column: 'status', value: 'chaptering' },
+    ]);
   });
 
   it('marks failed when step 1 returns a T-token not in the lookup', async () => {

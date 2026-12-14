@@ -51,6 +51,11 @@ function logOutcome(outcome: RunOutcome): void {
         `worker tick ${new Date().toISOString()} failed meeting=${outcome.meetingId} message=${outcome.message}`,
       );
       return;
+    case 'lost':
+      console.error(
+        `worker tick ${new Date().toISOString()} lost meeting=${outcome.meetingId} status changed while the worker held it; row left as is. message=${outcome.message}`,
+      );
+      return;
   }
 }
 
