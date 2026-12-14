@@ -23,6 +23,7 @@ function vector(values: number[]): string {
 // query this direction with a query_text that matches nothing (keyword arm
 // empty). Other files' fixtures are orthogonal to it and drop out under the
 // 0.75 cut-off.
+const FINANCE_BOARD = 'finance-committee';
 const FIXTURE_EMBEDDING = vector([0, 0, 0, 0, 0, 0, 0, 1]);
 
 type SearchFilters = {
@@ -41,11 +42,15 @@ describe.skipIf(env === null)('search_segments filters', () => {
   const betaSlug = `beta-${stamp}`;
   const emptySlug = `empty-${stamp}`;
   let betaMeetingId: string;
-  const ids: { alphaJan: string; alphaJune: string; betaJune: string } = {
+  const ids: { alphaJan: string; alphaJune: string; alphaFinance: string; betaJune: string } = {
     alphaJan: '',
     alphaJune: '',
+    alphaFinance: '',
     betaJune: '',
   };
+
+  const ALL = () => [ids.alphaJan, ids.alphaJune, ids.alphaFinance, ids.betaJune];
+  const ALPHA = () => [ids.alphaJan, ids.alphaJune, ids.alphaFinance];
 
   async function search(
     filters: SearchFilters = {},
@@ -53,8 +58,9 @@ describe.skipIf(env === null)('search_segments filters', () => {
     queryText = TOKEN,
     queryEmbedding = vector([0, 0, 1]),
   ): Promise<string[]> {
-    // A query embedding orthogonal to every fixture embedding, so only the
-    // keyword arm matches and counts depend on the filters alone.
+    // With the default query embedding (orthogonal to every fixture
+    // embedding) only the keyword arm matches, so counts depend on the filters
+    // alone. Callers pass FIXTURE_EMBEDDING to exercise the semantic arm.
     const { data, error } = await anon.rpc('search_segments', {
       query_text: queryText,
       query_embedding: queryEmbedding,
@@ -65,18 +71,23 @@ describe.skipIf(env === null)('search_segments filters', () => {
     return (data ?? []).map((r) => r.segment_id);
   }
 
-  async function addTown(slug: string): Promise<string> {
+  async function addTown(slug: string): Promise<{ townId: string; boardId: string }> {
     const townId = crypto.randomUUID();
     await execSql(
       admin,
       `insert into public.towns (id, publication_id, slug, name)
        values (${lit(townId)}, ${lit(publicationId)}, ${lit(slug)}, ${lit(slug)})`,
     );
+    const boardId = await addBoard(townId, 'select-board', 'Select Board');
+    return { townId, boardId };
+  }
+
+  async function addBoard(townId: string, slug: string, name: string): Promise<string> {
     const boardId = crypto.randomUUID();
     await execSql(
       admin,
       `insert into public.boards (id, town_id, slug, name)
-       values (${lit(boardId)}, ${lit(townId)}, 'select-board', 'Select Board')`,
+       values (${lit(boardId)}, ${lit(townId)}, ${lit(slug)}, ${lit(name)})`,
     );
     return boardId;
   }
@@ -134,16 +145,21 @@ describe.skipIf(env === null)('search_segments filters', () => {
       `insert into public.publications (id, slug, name, public_read)
        values (${lit(publicationId)}, ${lit(`filters-${stamp}`)}, 'Filters', true)`,
     );
-    const alphaBoard = await addTown(alphaSlug);
-    const betaBoard = await addTown(betaSlug);
+    const { townId: alphaTownId, boardId: alphaBoard } = await addTown(alphaSlug);
+    const { boardId: betaBoard } = await addTown(betaSlug);
+    // A second board in the same town, so the board filter is discriminated
+    // on its own (the town filter alone cannot separate these two).
+    const financeBoard = await addBoard(alphaTownId, FINANCE_BOARD, 'Finance Committee');
     await addTown(emptySlug);
 
     const alphaJanMeeting = await addMeeting(alphaBoard, 'alphajan', '2026-01-10');
     const alphaJuneMeeting = await addMeeting(alphaBoard, 'alphajune', '2026-06-10');
+    const alphaFinanceMeeting = await addMeeting(financeBoard, 'alphafin', '2026-03-10');
     betaMeetingId = await addMeeting(betaBoard, 'betajune', '2026-06-10');
 
     ids.alphaJan = await addSegment(alphaJanMeeting, 1, 'VOTE', 'Alpha January item');
     ids.alphaJune = await addSegment(alphaJuneMeeting, 1, 'DISCUSSION', 'Alpha June item');
+    ids.alphaFinance = await addSegment(alphaFinanceMeeting, 1, 'DISCUSSION', 'Alpha finance item');
     ids.betaJune = await addSegment(betaMeetingId, 1, 'VOTE', 'Beta June item');
   });
 
@@ -151,20 +167,21 @@ describe.skipIf(env === null)('search_segments filters', () => {
     if (admin) await deletePublications(admin, [publicationId]);
   });
 
-  it('no filters returns all three', async () => {
-    expect((await search()).sort()).toEqual([ids.alphaJan, ids.alphaJune, ids.betaJune].sort());
+  it('no filters returns all four', async () => {
+    expect((await search()).sort()).toEqual(ALL().sort());
   });
 
-  it("p_town_slug 'alpha' returns two", async () => {
-    expect((await search({ p_town_slug: alphaSlug })).sort()).toEqual(
-      [ids.alphaJan, ids.alphaJune].sort(),
-    );
+  it("p_town_slug 'alpha' returns its three", async () => {
+    expect((await search({ p_town_slug: alphaSlug })).sort()).toEqual(ALPHA().sort());
   });
 
-  it("p_town_slug 'alpha' + p_board_slug 'select-board' returns two; 'beta' returns one", async () => {
+  it('p_board_slug separates two boards in the same town, and the other town', async () => {
     expect((await search({ p_town_slug: alphaSlug, p_board_slug: 'select-board' })).sort()).toEqual(
       [ids.alphaJan, ids.alphaJune].sort(),
     );
+    expect(await search({ p_town_slug: alphaSlug, p_board_slug: FINANCE_BOARD })).toEqual([
+      ids.alphaFinance,
+    ]);
     expect(await search({ p_town_slug: betaSlug, p_board_slug: 'select-board' })).toEqual([
       ids.betaJune,
     ]);
@@ -195,17 +212,21 @@ describe.skipIf(env === null)('search_segments filters', () => {
     const query = FIXTURE_EMBEDDING;
     const semantic = (filters: SearchFilters = {}) => search(filters, 50, noMatch, query);
 
-    it('returns all three with no filters, so the arm is live', async () => {
-      expect((await semantic()).sort()).toEqual([ids.alphaJan, ids.alphaJune, ids.betaJune].sort());
+    it('returns all four with no filters, so the arm is live', async () => {
+      expect((await semantic()).sort()).toEqual(ALL().sort());
     });
 
     it('applies the town filter', async () => {
-      expect((await semantic({ p_town_slug: alphaSlug })).sort()).toEqual(
-        [ids.alphaJan, ids.alphaJune].sort(),
-      );
+      expect((await semantic({ p_town_slug: alphaSlug })).sort()).toEqual(ALPHA().sort());
     });
 
-    it('applies the board filter', async () => {
+    it('applies the board filter, separating two boards in one town', async () => {
+      expect(
+        (await semantic({ p_town_slug: alphaSlug, p_board_slug: 'select-board' })).sort(),
+      ).toEqual([ids.alphaJan, ids.alphaJune].sort());
+      expect(await semantic({ p_town_slug: alphaSlug, p_board_slug: FINANCE_BOARD })).toEqual([
+        ids.alphaFinance,
+      ]);
       expect(await semantic({ p_town_slug: betaSlug, p_board_slug: 'select-board' })).toEqual([
         ids.betaJune,
       ]);
@@ -248,12 +269,9 @@ describe.skipIf(env === null)('search_segments filters', () => {
     const unfiltered = await search({}, 10);
     expect(unfiltered).not.toContain(ids.alphaJan);
     expect(unfiltered).not.toContain(ids.alphaJune);
-    expect((await search({ p_town_slug: alphaSlug }, 10)).sort()).toEqual(
-      [ids.alphaJan, ids.alphaJune].sort(),
-    );
-    expect((await search({ p_town_slug: alphaSlug }, 50)).sort()).toEqual(
-      [ids.alphaJan, ids.alphaJune].sort(),
-    );
+    expect(unfiltered).not.toContain(ids.alphaFinance);
+    expect((await search({ p_town_slug: alphaSlug }, 10)).sort()).toEqual(ALPHA().sort());
+    expect((await search({ p_town_slug: alphaSlug }, 50)).sort()).toEqual(ALPHA().sort());
   });
 
   it('the old 3-argument call still works', async () => {
