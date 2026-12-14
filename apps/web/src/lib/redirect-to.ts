@@ -10,7 +10,8 @@ const BASE = 'https://redirect.invalid';
  * Prefix checks alone are not enough: URL parsers treat `\` like `/` and
  * strip tabs and newlines, so `/\evil.com` and `/\t/evil.com` resolve to
  * `https://evil.com/` (audit 2026-12-11 F1). Reject those characters
- * outright, then parse and require the origin to be unchanged.
+ * outright, then parse and require the origin to be unchanged and the
+ * normalized path not to start with `//`.
  */
 /** Backslash, ASCII control characters (incl. tab/CR/LF) or DEL. */
 function hasUnsafeChar(value: string): boolean {
@@ -32,5 +33,9 @@ export function sanitizeRedirectTo(value: string | null | undefined): string {
     return '/';
   }
   if (url.origin !== BASE) return '/';
+  // Dot segments normalize away, so `/..//evil.com` parses to the pathname
+  // `//evil.com`, which a browser reads as protocol-relative (audit
+  // 2026-12-14 F1).
+  if (url.pathname.startsWith('//')) return '/';
   return `${url.pathname}${url.search}${url.hash}`;
 }
