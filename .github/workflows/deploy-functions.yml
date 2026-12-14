@@ -35,7 +35,7 @@ jobs:
       # --use-api bundles server-side and uploads files a function imports
       # from outside supabase/functions (asr-webhook imports
       # packages/shared/src/asr.ts, search packages/shared/src/embedding). The
-      # Docker bundler does not. All three use it, so they bundle the same way.
+      # Docker bundler does not. Every function uses it, so they bundle the same way.
       - name: Deploy asr-webhook
         run: supabase functions deploy asr-webhook --use-api --project-ref "$SUPABASE_PROJECT_REF"
 
@@ -44,3 +44,6 @@ jobs:
 
       - name: Deploy invite-user
         run: supabase functions deploy invite-user --use-api --project-ref "$SUPABASE_PROJECT_REF"
+
+      - name: Deploy cancel-invitation
+        run: supabase functions deploy cancel-invitation --use-api --project-ref "$SUPABASE_PROJECT_REF"

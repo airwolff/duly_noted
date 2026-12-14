@@ -178,7 +178,7 @@ The submit response contains `transcript_id`. The worker writes this to `meeting
 7. `UPDATE meetings SET transcript_url = $1, status = 'segmenting', updated_at = now() WHERE id = $2 AND status = 'transcribing'`. The conditional `WHERE` preserves idempotency under duplicate webhook delivery.
 8. Return 200.
 
-The public internet can reach `apps/web` and the three Edge Functions (`asr-webhook`, `search`, `invite-user`). asr-webhook must validate the auth header before any side effect.
+The public internet can reach `apps/web` and the four Edge Functions (`asr-webhook`, `search`, `invite-user`, `cancel-invitation`). asr-webhook must validate the auth header before any side effect.
 
 **Cost expectation at v1 scale.** Lincolnville Select Board meets ~24×/year. At ~2 hr/meeting, ~48 hr/year ≈ $10/year ASR variable cost. Bounded.
 
@@ -194,7 +194,8 @@ The public internet can reach `apps/web` and the three Edge Functions (`asr-webh
 
 - `apt-get install -y ffmpeg ca-certificates curl`
 - yt-dlp installed as a static binary downloaded to `/usr/local/bin/yt-dlp` and made executable; version pinned via build arg
-- ffmpeg from Debian bookworm's package. The base image is the `node:24-bookworm-slim` tag, not a digest, and the apt package is unversioned, so a rebuild can pick up Debian point releases of both. Only yt-dlp is pinned.
+- ffmpeg from Debian bookworm's package. The base image is the `node:24-bookworm-slim` tag, not a digest, and the apt package is unversioned, so a rebuild can pick up Debian point releases of both. Only yt-dlp and Deno are pinned, each by build arg.
+- Deno installed as a static binary (yt-dlp's YouTube extractor needs a JavaScript runtime, ADR 0019); version pinned via build arg
 
 **Extraction command.** `yt-dlp -f 'worstaudio[acodec=opus]/worstaudio' -x --audio-format opus -o '{path}' '{youtube_url}'`. The format selector takes YouTube's smallest audio stream (~50 kbps opus, ~22 MB/hour) rather than yt-dlp's default `bestaudio` (~130 kbps, ~58 MB/hour): extraction runs through the per-GB residential proxy (ADR 0019), and long meetings at full bitrate were slow enough to fail partway. Speech transcribes fine at 50 kbps. The worker then re-encodes with `ffmpeg -ac 1 -c:a libopus -b:a 24k -vbr constrained -application voip` (~11 MB/hour) because the Supabase project is on the Free plan, whose 50 MB per-file Storage upload limit is fixed; at ~22 MB/hour, meetings over ~2.2 hours failed upload. About 4 hours fits. AssemblyAI accepts opus natively.
 
@@ -254,7 +255,7 @@ Thomaston, Union and Searsport publish on Town Hall Streams (THS), not YouTube. 
 - For each new row, up to 20 per location per run:
   1. `GET` the `stream.php` page and extract the master playlist URL. Skip the `sample.mp4` placeholder and normalise an explicit `:443`.
   2. `GET` the master playlist. A 404 means no recording yet; skip it, and a later run picks it up.
-  3. Check the chunklist URL the master points to (https, the THS CDN host, the master's VOD path, ending `.m3u8`; `thsChunklistUrlSchema`, audit 2026-12-11 F11). A mismatch throws before the request. Then `GET` the chunklist and require `#EXT-X-ENDLIST`.
+  3. Check the chunklist URL the master points to (https, the THS CDN host, the THS VOD path shape, ending `.m3u8`; `thsChunklistUrlSchema`, audit 2026-12-11 F11). A mismatch throws before the request. Then `GET` the chunklist and require `#EXT-X-ENDLIST`.
   4. Insert at `status = 'discovered'` with `duration_seconds` = the sum of `#EXTINF`.
 - `auto_promote_for_board()` then applies unchanged.
 - Requests use a generic User-Agent with no project or personal identifiers.
@@ -767,7 +768,7 @@ create policy "authenticated admin select invitations"
   );
 ```
 
-The `authenticated` SELECT policy lets admins see their own publication's invitations (for the pending-invitations list view in the admin UI). No `authenticated` policies for INSERT, UPDATE, or DELETE — all mutations flow through the `invite-user` Edge Function under service_role, which re-verifies the caller's admin role server-side before any write.
+The `authenticated` SELECT policy lets admins see their own publication's invitations (for the pending-invitations list view in the admin UI). No `authenticated` policies for INSERT, UPDATE, or DELETE — all mutations flow through the `invite-user` and `cancel-invitation` Edge Functions under service_role, which re-verify the caller's admin role server-side before any write.
 
 The `(select auth.uid())` wrapping is the documented Supabase performance optimization that hoists the function call into an initPlan, evaluated once per statement rather than once per row.
 
@@ -886,7 +887,9 @@ Membership provisioning is invitation-based, not self-serve. The invitation life
 2. For a new account, the `on_auth_user_created` trigger on `auth.users` fires at INSERT time. Its function `handle_new_auth_user()` inserts a `memberships` row for each open invitation matching the email (idempotent via `ON CONFLICT DO NOTHING`) and leaves the invitation open. Membership exists in the database before the user authenticates; authentication is gated by the email-click confirmation.
 3. The invitee follows the email link. `AuthHashHandler` sets the session and sends them to `/account/password`. At sign-in, `resolve_pending_invitations()` creates any missing membership and marks the invitation `accepted_at = now()`. RLS opens to them through the membership row.
 
-Until step 3, the admin page lists the invitation under "Invited, not signed in yet". A pending invitation for the same email and publication blocks a second one (409 `invitation_pending`). An expired one that was never accepted is revoked when the admin invites again.
+Until step 3, the admin page lists the invitation under "Invited, not signed in yet", expired or not: an expired link still leaves a new account its membership, and the person can sign in by email link. A pending invitation for the same email and publication blocks a second one (409 `invitation_pending`). Re-inviting after the link expires returns 409 `already_member` when the trigger already gave the person a membership; the admin cancels the invitation first (below). An expired one that never produced a membership is revoked when the admin invites again.
+
+**Cancelling.** The admin can cancel any invitation that hasn't been signed into (`cancel-invitation` Edge Function, below; audit 2026-12-14 Q3). Cancelling revokes the invitation, removes the invitee's membership in that publication, and deletes the account if it has never signed in and has no membership or open invitation left, so a later invite starts clean and sends a fresh email. It is refused once the invitee has accepted or signed in since the invitation was created.
 
 Schema, trigger, RPC, RLS, and grants are detailed in §"Slice 7 schema deltas" above.
 
@@ -895,9 +898,10 @@ Schema, trigger, RPC, RLS, and grants are detailed in §"Slice 7 schema deltas" 
 A single admin route ships at `/{publication.slug}/admin/members`. Server component, authenticated, with an additional admin-role check on the requested publication (server-side `SELECT role FROM memberships WHERE user_id = auth.uid() AND publication_id = $? AND role = 'admin'`; on no match the page returns `notFound()` to hide the route from non-admins). Page content:
 
 - Invite form: email input (validated lowercase), role selector (`reader` | `editor` | `admin`), submit. A client component (`invite-form.tsx`) that posts directly to the `invite-user` Edge Function with the caller's JWT. Server Actions are not used: the Cloudflare Pages adapter did not route their POSTs (apps/web/CLAUDE.md §3).
-- "Invited, not signed in yet" table: rows from `invitations WHERE publication_id = $? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()`, ordered by `created_at DESC`. Columns: email, role, created_at, expires_at. RLS-filtered to the current publication's admins per the `authenticated admin select invitations` policy.
+- "Invited, not signed in yet" table: rows from `invitations WHERE publication_id = $? AND accepted_at IS NULL AND revoked_at IS NULL`, expired included, ordered by `created_at DESC`. Columns: email, role, created_at, link status ("Link expires …" or "Link expired …" from `expires_at`), and a Cancel button. RLS-filtered to the current publication's admins per the `authenticated admin select invitations` policy.
+- Cancel button: a client component (`cancel-invitation-button.tsx`) that confirms inline, then posts to the `cancel-invitation` Edge Function with the caller's JWT and refreshes the page.
 
-The admin UI does NOT ship at v1: member list view (active memberships), role change UI, member removal UI, revoke pending invitation UI, resend invitation UI, audit log view. These residual surfaces stay in Backlog B4. The Slice 7 admin surface is narrowly scoped to "invite a new member and see what's pending," which is the minimum that gives the publication operator self-service ability without an admin chokepoint at Andy.
+The admin UI does NOT ship at v1: member list view (active memberships), role change UI, removal of members who have signed in, resend invitation UI, audit log view. These residual surfaces stay in Backlog B4. Cancelling a pending invitation (B4b's "revoke pending invitation UI") shipped with audit 2026-12-14 Q3. The admin surface is narrowly scoped to "invite a new member, see what's pending, and cancel it," which is the minimum that gives the publication operator self-service ability without an admin chokepoint at Andy.
 
 **Edge Function `invite-user`.**
 
@@ -914,6 +918,19 @@ Lives at `supabase/functions/invite-user/`. Receives `POST { email: string, role
 The handler lives in `handler.ts` with its clients injected; `index.ts` builds them from env. Tests run under Deno in CI (`edge-functions` job).
 
 The Edge Function is the only surface that calls `auth.admin.inviteUserByEmail` in the system. `apps/web` does not hold the service-role key and cannot call admin APIs directly — per CLAUDE.md §6's service-role boundary preserved via Edge Function intermediation.
+
+**Edge Function `cancel-invitation`** (audit 2026-12-14 Q3).
+
+Lives at `supabase/functions/cancel-invitation/`. Receives `POST { invitation_id: uuid }`. JWT verification ENABLED at the gateway. Called from the browser by the Cancel button, so it answers the CORS preflight. Body:
+
+1. Require a `Bearer` header, validate the input, and resolve the caller's id with `auth.getUser()` on a client that runs as the caller.
+2. Read the invitation's `publication_id` with the service-role client. The request never names a publication.
+3. Re-verify admin role on that publication as the caller, with the explicit `user_id` filter, as in `invite-user`. An unknown invitation and one the caller doesn't administer both return 404 `not_found`, so the response reveals nothing about which ids exist.
+4. Call `public.cancel_invitation(p_invitation_id)` with the service-role client (migration `20261214120000`; SECURITY DEFINER, `service_role` EXECUTE only). In one transaction it locks the invitation, refuses an accepted one or one whose invitee signed in since it was created (409 `already_signed_in`), revokes it, and deletes the invitee's membership in that publication. It returns `delete_account = true` when the account has never signed in and has no membership or open invitation left. The result is Zod-validated.
+5. If `delete_account`, call `supabase.auth.admin.deleteUser(user_id)`. A failed delete is logged and the response still reports the cancel (`account_deleted: false`): the account holds no membership, and a re-invite returns `existing_account` instead of sending an email.
+6. Return 200 `{ ok: true, account_deleted }`.
+
+The same migration reopens invitations the pre-20261212120000 trigger had marked accepted for accounts that never signed in, so they appear in the list and can be cancelled.
 
 **Closed signup posture.**
 
@@ -1051,7 +1068,7 @@ The `search_segments` RPC runs as the caller's role, so the membership-aware RLS
 **Failure modes (UI surface).**
 
 - Edge Function 500 or timeout: page renders an error state with retry affordance.
-- Empty results: empty-state copy ("No segments matched. Try different keywords.").
+- Empty results: empty-state copy ("No agenda items matched. Try different words.").
 - Reader with no membership: results come from `public_read` publications only, as for a signed-out reader (ADR 0027).
 
 **Out of scope at Slice 6.**
@@ -1090,7 +1107,7 @@ Operational discoveries and deferred follow-ups that don't fit any of: wont-fix,
 
 - **What:** Two related deferred surfaces bundled under one backlog entry because they share the admin-UI route prefix `/{publication.slug}/admin/...` introduced by Slice 7.
   - **B4a — Operator review gate.** Operator review UI that reads meetings in `review` state, presents segments + summary with edit affordances, and advances `review → published` on operator approval. Until this lands, the worker auto-advances `summarizing → embedding → published` directly in Stages 6 and 9 with no human gate; the pipeline never writes `review` at v1. Because nothing claims it, an operator may park a row there by hand to take it off the reader without deleting it (used for a Planning Board video misfiled under Select Board).
-  - **B4b — Residual member-management surfaces.** Slice 7 shipped only the invite form and the pending-invitations list view under `/{publication.slug}/admin/members`. The remaining admin operations stay deferred: member list view (active memberships with role display), role change UI, member removal UI, revoke pending invitation UI, resend invitation UI, audit log view of past invitations. Each is a real operational capability but none blocks the demo or the manual QA sweep — Andy can SQL-correct edge cases (typo'd invitations, removals, role corrections) until the residual UI lands.
+  - **B4b — Residual member-management surfaces.** Slice 7 shipped only the invite form and the pending-invitations list view under `/{publication.slug}/admin/members`. Cancel invitation (the revoke pending invitation UI) followed with audit 2026-12-14 Q3, when trigger (b) fired for it: expired, never-signed-in invitees were invisible and couldn't be re-invited. The remaining admin operations stay deferred: member list view (active memberships with role display), role change UI, removal of members who have signed in, resend invitation UI, audit log view of past invitations. Each is a real operational capability but none blocks the demo or the manual QA sweep — Andy can SQL-correct edge cases (typo'd invitations, removals, role corrections) until the residual UI lands.
 - **Why:**
   - B4a: Oberoi's documented practice is 10–30 min per meeting of human review (entity mistranscriptions, chapter boundaries, summary inaccuracies). V1 deviates because no operator UI exists and an operator gate without UI orphans every completed meeting at `review`. Whether the gate is load-bearing for newsroom-grade publication is unknown — depends on observed quality of summarization output and downstream-publication risk tolerance. The `review` slot in the `meeting_status` enum is preserved for this slice.
   - B4b: The Slice 7 admin surface was narrowly scoped to the operational chokepoint that demo-blocked (the publication operator self-serving invites). The residual surfaces are quality-of-life rather than chokepoint-of-flow; deferring them keeps Slice 7 small and ships them when their absence becomes friction rather than as speculative scope.

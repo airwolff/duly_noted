@@ -23,6 +23,7 @@ export interface FakeHandlers {
   upload?: (bucket: string, path: string) => FakeResult;
   getUser?: () => { data: { user: { id: string } | null }; error: null };
   inviteUserByEmail?: (email: string) => FakeResult;
+  deleteUser?: (id: string) => FakeResult;
 }
 
 export interface FakeSupabase {
@@ -31,6 +32,7 @@ export interface FakeSupabase {
   rpcs: Array<{ name: string; args: unknown }>;
   uploads: Array<{ bucket: string; path: string }>;
   invites: string[];
+  deletedUsers: string[];
 }
 
 const OK: FakeResult = { data: null, error: null };
@@ -47,6 +49,7 @@ export function fakeSupabase(handlers: FakeHandlers = {}): FakeSupabase {
   const rpcs: FakeSupabase['rpcs'] = [];
   const uploads: FakeSupabase['uploads'] = [];
   const invites: string[] = [];
+  const deletedUsers: string[] = [];
 
   function chain(call: QueryCall): unknown {
     const proxy: unknown = new Proxy(
@@ -96,11 +99,22 @@ export function fakeSupabase(handlers: FakeHandlers = {}): FakeSupabase {
           invites.push(email);
           return Promise.resolve(handlers.inviteUserByEmail?.(email) ?? OK);
         },
+        deleteUser(id: string) {
+          deletedUsers.push(id);
+          return Promise.resolve(handlers.deleteUser?.(id) ?? OK);
+        },
       },
     },
   };
 
-  return { client: client as unknown as SupabaseClient, queries, rpcs, uploads, invites };
+  return {
+    client: client as unknown as SupabaseClient,
+    queries,
+    rpcs,
+    uploads,
+    invites,
+    deletedUsers,
+  };
 }
 
 /** A fetch stand-in that records requests and answers from `respond`. */

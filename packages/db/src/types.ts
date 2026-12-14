@@ -414,6 +414,12 @@ export interface Database {
         Args: { p_email: string; p_publication_id: string };
         Returns: 'invitation_pending' | 'already_member' | 'existing_account' | 'ok';
       };
+      cancel_invitation: {
+        Args: { p_invitation_id: string };
+        Returns:
+          | { result: 'cancelled'; user_id: string | null; delete_account: boolean }
+          | { result: 'already_signed_in' | 'not_found' };
+      };
     };
     Enums: {
       meeting_status: MeetingStatus;

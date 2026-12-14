@@ -280,4 +280,114 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
       { publication_id: publicationId, role: 'reader' },
     ]);
   });
+
+  // Audit 2026-12-14 Q3: cancel_invitation (fix brief PR 2).
+  describe('cancel_invitation', () => {
+    async function invite(email: string): Promise<string> {
+      const { data, error } = await admin
+        .from('invitations')
+        .insert({ email, publication_id: publicationId, role: 'reader' })
+        .select('id')
+        .single();
+      if (error) throw error;
+      return data.id;
+    }
+
+    async function cancel(invitationId: string) {
+      const { data, error } = await admin.rpc('cancel_invitation', {
+        p_invitation_id: invitationId,
+      });
+      if (error) throw error;
+      return data;
+    }
+
+    async function revokedAt(invitationId: string) {
+      const { data, error } = await admin
+        .from('invitations')
+        .select('revoked_at')
+        .eq('id', invitationId)
+        .single();
+      if (error) throw error;
+      return data.revoked_at;
+    }
+
+    it('revokes the invitation, removes the membership, and asks to delete a never-signed-in account', async () => {
+      const email = `slice7-${testStamp}-cancel@example.test`;
+      const invitationId = await invite(email);
+      const userId = await createTestUser(email);
+      expect(await membershipsOf(userId)).toHaveLength(1);
+
+      expect(await cancel(invitationId)).toEqual({
+        result: 'cancelled',
+        user_id: userId,
+        delete_account: true,
+      });
+      expect(await revokedAt(invitationId)).not.toBeNull();
+      expect(await membershipsOf(userId)).toEqual([]);
+
+      // Cancelling again finds nothing open.
+      expect(await cancel(invitationId)).toEqual({ result: 'not_found' });
+    });
+
+    it('refuses once the invitee has signed in since the invitation', async () => {
+      const email = `slice7-${testStamp}-cancel-signed-in@example.test`;
+      const invitationId = await invite(email);
+      const userId = await createTestUser(email);
+
+      // Signed in, but resolve_pending_invitations hasn't run: the invitation
+      // is still open, and last_sign_in_at is what refuses it.
+      await signInAs(email);
+      expect(await cancel(invitationId)).toEqual({ result: 'already_signed_in' });
+      expect(await revokedAt(invitationId)).toBeNull();
+      expect(await membershipsOf(userId)).toHaveLength(1);
+    });
+
+    it('refuses an accepted invitation', async () => {
+      const email = `slice7-${testStamp}-cancel-accepted@example.test`;
+      const invitationId = await invite(email);
+      await createTestUser(email);
+      const userClient = await signInAs(email);
+      const { error } = await userClient.rpc('resolve_pending_invitations');
+      expect(error).toBeNull();
+
+      expect(await cancel(invitationId)).toEqual({ result: 'already_signed_in' });
+    });
+
+    it('cancels an existing_account invitation and keeps the account', async () => {
+      const email = `slice7-${testStamp}-cancel-existing@example.test`;
+      const userId = await createTestUser(email);
+      await signInAs(email); // signed in before being invited
+      const invitationId = await invite(email);
+
+      expect(await cancel(invitationId)).toEqual({
+        result: 'cancelled',
+        user_id: userId,
+        delete_account: false,
+      });
+      expect(await revokedAt(invitationId)).not.toBeNull();
+      expect(await conflictFor(email)).toBe('existing_account');
+    });
+
+    it('returns not_found for an unknown invitation', async () => {
+      expect(await cancel(crypto.randomUUID())).toEqual({ result: 'not_found' });
+    });
+
+    it('is not executable by anon or authenticated', async () => {
+      const anon = createClient<Database>(url!, anonKey!, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      const anonResult = await anon.rpc('cancel_invitation', {
+        p_invitation_id: crypto.randomUUID(),
+      });
+      expect(anonResult.error).not.toBeNull();
+
+      const email = `slice7-${testStamp}-cancel-caller@example.test`;
+      await createTestUser(email);
+      const userClient = await signInAs(email);
+      const authResult = await userClient.rpc('cancel_invitation', {
+        p_invitation_id: crypto.randomUUID(),
+      });
+      expect(authResult.error).not.toBeNull();
+    });
+  });
 });
