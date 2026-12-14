@@ -1,17 +1,10 @@
-import { searchFiltersToParams, type SearchFilters } from '@/lib/search-filters.js';
+// The filter controls in SearchFiltersForm join this form through their
+// `form` attribute, so the query and the filters always submit together.
+export const SEARCH_FORM_ID = 'search-form';
 
-export function SearchInput({
-  defaultQuery,
-  filters = {},
-}: {
-  defaultQuery?: string;
-  filters?: SearchFilters;
-}) {
+export function SearchInput({ defaultQuery }: { defaultQuery?: string }) {
   return (
-    <form action="" method="GET" role="search" className="flex gap-2">
-      {[...searchFiltersToParams(filters)].map(([name, value]) => (
-        <input key={`${name}=${value}`} type="hidden" name={name} value={value} />
-      ))}
+    <form id={SEARCH_FORM_ID} action="" method="GET" role="search" className="flex gap-2">
       <input
         type="search"
         name="q"

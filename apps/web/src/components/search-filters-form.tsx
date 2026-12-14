@@ -1,5 +1,6 @@
 import { MARKER_TYPES } from '@duly-noted/shared';
 import type { SearchFilters } from '@/lib/search-filters.js';
+import { SEARCH_FORM_ID } from './search-input.js';
 
 const TYPE_LABELS = {
   VOTE: 'Vote',
@@ -20,6 +21,7 @@ export interface FilterBoard {
   name: string;
 }
 
+const F = { form: SEARCH_FORM_ID } as const;
 const FIELD =
   'rounded-md border border-stone-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700';
 
@@ -49,12 +51,12 @@ export function SearchFiltersForm({
       open={hasAny(filters)}
     >
       <summary className="cursor-pointer text-sm font-medium text-stone-700">Filters</summary>
-      <form action="" method="GET" className="mt-4 space-y-4">
-        <input type="hidden" name="q" value={query} />
+      <div className="mt-4 space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm text-stone-700">
             Town
             <select
+              {...F}
               name="town"
               defaultValue={selectedBoard ? '' : (filters.town ?? '')}
               className={`mt-1 block w-full ${FIELD}`}
@@ -70,6 +72,7 @@ export function SearchFiltersForm({
           <label className="block text-sm text-stone-700">
             Board
             <select
+              {...F}
               name="board"
               defaultValue={selectedBoard}
               className={`mt-1 block w-full ${FIELD}`}
@@ -89,6 +92,7 @@ export function SearchFiltersForm({
           <label className="block text-sm text-stone-700">
             From
             <input
+              {...F}
               type="date"
               name="from"
               defaultValue={filters.from ?? ''}
@@ -98,6 +102,7 @@ export function SearchFiltersForm({
           <label className="block text-sm text-stone-700">
             To
             <input
+              {...F}
               type="date"
               name="to"
               defaultValue={filters.to ?? ''}
@@ -111,6 +116,7 @@ export function SearchFiltersForm({
             {MARKER_TYPES.map((t) => (
               <label key={t} className="flex items-center gap-1.5 text-sm text-stone-700">
                 <input
+                  {...F}
                   type="checkbox"
                   name="types"
                   value={t}
@@ -123,6 +129,7 @@ export function SearchFiltersForm({
         </fieldset>
         <div className="flex items-center gap-4">
           <button
+            {...F}
             type="submit"
             className="rounded-md bg-blue-800 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-900"
           >
@@ -132,7 +139,7 @@ export function SearchFiltersForm({
             Clear filters
           </a>
         </div>
-      </form>
+      </div>
     </details>
   );
 }

@@ -88,7 +88,7 @@ export default async function SearchPage({
         Finds agenda items by keyword and by meaning across every published meeting.
       </p>
       <div className="mt-6">
-        <SearchInput defaultQuery={query} filters={filters} />
+        <SearchInput defaultQuery={query} />
         <SearchFiltersForm query={query} filters={filters} towns={towns} boards={boards} />
       </div>
 
@@ -104,11 +104,19 @@ export default async function SearchPage({
         </div>
       )}
 
-      {query.length > 0 && !errorMessage && results.length === 0 && (
-        <p className="mt-8 text-stone-500">No agenda items matched. Try different words.</p>
+      {query.length > 0 && filterSummary && (
+        <p className="mt-6 text-sm text-stone-600">Filtered: {filterSummary}</p>
       )}
 
-      {filterSummary && <p className="mt-6 text-sm text-stone-600">Filtered: {filterSummary}</p>}
+      {query.length === 0 && filterSummary && (
+        <p className="mt-6 text-stone-600">
+          Enter a search term to apply these filters ({filterSummary}).
+        </p>
+      )}
+
+      {query.length > 0 && !errorMessage && results.length === 0 && (
+        <p className="mt-4 text-stone-500">No agenda items matched. Try different words.</p>
+      )}
 
       {results.length > 0 && (
         <>
