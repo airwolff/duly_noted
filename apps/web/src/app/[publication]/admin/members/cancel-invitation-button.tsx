@@ -15,7 +15,6 @@ interface CancelResponse {
   ok?: boolean;
   account_deleted?: boolean;
   error?: string;
-  detail?: string;
 }
 
 function describeError(code: string): string {
@@ -85,8 +84,7 @@ export function CancelInvitationButton({
 
     if (!response.ok || !body.ok) {
       setStatus('error');
-      const described = describeError(body.error ?? 'cancel_failed');
-      setMessage(body.detail ? `${described} (${body.detail})` : described);
+      setMessage(describeError(body.error ?? 'cancel_failed'));
       return;
     }
 

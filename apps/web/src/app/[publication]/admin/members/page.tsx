@@ -31,17 +31,16 @@ export default async function AdminMembersPage({
     .maybeSingle();
   if (!adminMembership) notFound();
 
-  // Every invitation not signed in yet, expired included: an expired link
-  // still leaves the person a member who can sign in by email link
-  // (audit 2026-12-14 Q3).
+  // Every invitation not signed in yet. An invitation gives access until it
+  // is cancelled, whatever its expires_at, so none is hidden or marked
+  // expired (second re-audit 2026-12-14, Q1).
   const { data: pending } = await supabase
     .from('invitations')
-    .select('id, email, role, created_at, expires_at')
+    .select('id, email, role, created_at')
     .eq('publication_id', publication.id)
     .is('accepted_at', null)
     .is('revoked_at', null)
     .order('created_at', { ascending: false });
-  const now = Date.now();
 
   return (
     <main className="mx-auto max-w-3xl p-8">
@@ -61,7 +60,6 @@ export default async function AdminMembersPage({
                 <th className="py-2">Email</th>
                 <th className="py-2">Role</th>
                 <th className="py-2">Invited</th>
-                <th className="py-2">Link</th>
                 <th className="py-2">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -73,10 +71,6 @@ export default async function AdminMembersPage({
                   <td className="py-2">{row.email}</td>
                   <td className="py-2">{row.role}</td>
                   <td className="py-2">{new Date(row.created_at).toLocaleDateString()}</td>
-                  <td className="py-2">
-                    {new Date(row.expires_at).getTime() > now ? 'Link expires' : 'Link expired'}{' '}
-                    {new Date(row.expires_at).toLocaleDateString()}
-                  </td>
                   <td className="py-2">
                     <CancelInvitationButton invitationId={row.id} email={row.email} />
                   </td>

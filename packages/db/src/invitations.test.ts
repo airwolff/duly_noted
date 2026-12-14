@@ -151,6 +151,30 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
     expect(await acceptedAt(email)).not.toBeNull();
   });
 
+  it('resolve_pending_invitations applies an expired invitation to an existing account', async () => {
+    const email = `slice7-${testStamp}-late-existing@example.test`;
+    const userId = await createTestUser(email);
+    // Invited after the account existed, so the trigger never saw it, and the
+    // invitation lapses before the person signs in.
+    const ins = await admin
+      .from('invitations')
+      .insert({ email, publication_id: publicationId, role: 'reader' });
+    if (ins.error) throw ins.error;
+    await execSql(
+      admin,
+      `update public.invitations set expires_at = now() - interval '1 minute' where email = ${lit(email)}`,
+    );
+
+    const userClient = await signInAs(email);
+    const { data: count, error } = await userClient.rpc('resolve_pending_invitations');
+    expect(error).toBeNull();
+    expect(count).toBe(1);
+    expect(await membershipsOf(userId)).toEqual([
+      { publication_id: publicationId, role: 'reader' },
+    ]);
+    expect(await acceptedAt(email)).not.toBeNull();
+  });
+
   it('expired invitation: signup succeeds but creates no membership', async () => {
     const email = `slice7-${testStamp}-expired@example.test`;
     const inv1 = await admin.from('invitations').insert({
@@ -366,6 +390,23 @@ describe.skipIf(skip)('Slice 7 invitations', () => {
       });
       expect(await revokedAt(invitationId)).not.toBeNull();
       expect(await conflictFor(email)).toBe('existing_account');
+    });
+
+    it('cancels an invitation signed in after but not yet applied, and keeps the account', async () => {
+      const email = `slice7-${testStamp}-cancel-unapplied@example.test`;
+      const userId = await createTestUser(email);
+      const invitationId = await invite(email);
+      // Signed in after the invitation, but resolve_pending_invitations hasn't
+      // run: no membership, so cancelling takes nothing away.
+      await signInAs(email);
+      expect(await membershipsOf(userId)).toEqual([]);
+
+      expect(await cancel(invitationId)).toEqual({
+        result: 'cancelled',
+        user_id: userId,
+        delete_account: false,
+      });
+      expect(await revokedAt(invitationId)).not.toBeNull();
     });
 
     it('returns not_found for an unknown invitation', async () => {
