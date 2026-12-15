@@ -14,7 +14,8 @@ describe('buildYtDlpArgs', () => {
   it('emits the SPEC §Stage 2 extraction command when no proxy is configured', () => {
     expect(buildYtDlpArgs(URL, OUT, undefined)).toEqual([
       '-f',
-      'worstaudio[acodec=opus]/worstaudio',
+
+      'worstaudio[acodec=opus][format_note*=original]/worstaudio[format_note*=original]/worstaudio[acodec=opus]/worstaudio',
       '-x',
       '--audio-format',
       'opus',
@@ -29,7 +30,8 @@ describe('buildYtDlpArgs', () => {
       '--proxy',
       'http://user:pass@gw.proxywing.example:8080',
       '-f',
-      'worstaudio[acodec=opus]/worstaudio',
+
+      'worstaudio[acodec=opus][format_note*=original]/worstaudio[format_note*=original]/worstaudio[acodec=opus]/worstaudio',
       '-x',
       '--audio-format',
       'opus',

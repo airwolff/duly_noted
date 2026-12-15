@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@duly-noted/db';
-import { downloadTranscript } from './transcript.js';
+import { assertEnglishTranscript, downloadTranscript } from './transcript.js';
 
 function clientWith(json: string): SupabaseClient<Database> {
   return {
@@ -44,5 +44,36 @@ describe('downloadTranscript', () => {
       },
     } as unknown as SupabaseClient<Database>;
     await expect(downloadTranscript(client, 'p')).rejects.toThrow('storage download failed');
+  });
+});
+
+describe('assertEnglishTranscript', () => {
+  it('throws a clear message for a French transcript', () => {
+    expect(() =>
+      assertEnglishTranscript({ language_code: 'fr', language_confidence: 0.9951 }),
+    ).toThrow(
+      'transcript language is fr (confidence 0.9951), expected English; the source audio may be a dubbed track',
+    );
+  });
+
+  it('passes en, en_us and a missing language_code', () => {
+    expect(() => assertEnglishTranscript({ language_code: 'en' })).not.toThrow();
+    expect(() => assertEnglishTranscript({ language_code: 'en_us' })).not.toThrow();
+    expect(() => assertEnglishTranscript({})).not.toThrow();
+  });
+
+  it('reports an unknown confidence when absent', () => {
+    expect(() => assertEnglishTranscript({ language_code: 'es' })).toThrow(
+      /language is es \(confidence unknown\)/,
+    );
+  });
+
+  it('downloadTranscript refuses a French artifact', async () => {
+    const json = JSON.stringify({
+      language_code: 'fr',
+      language_confidence: 0.9951,
+      utterances: [{ start: 0, end: 1000, text: 'Bonjour.' }],
+    });
+    await expect(downloadTranscript(clientWith(json), 'p')).rejects.toThrow(/language is fr/);
   });
 });
