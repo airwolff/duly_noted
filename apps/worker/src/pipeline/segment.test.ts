@@ -212,6 +212,28 @@ describe('runSegmentationOnce', () => {
     expect(rpcCalls.some((c) => c.fn === 'complete_segmentation')).toBe(false);
   });
 
+  it('marks failed without calling Anthropic when the transcript is not English', async () => {
+    const { client, updateCalls, rpcCalls } = makeStubClient({
+      claimRow: { id: 'meeting-fr', transcript_url: 'm/fr.json', duration_seconds: 600 },
+      transcriptJson: JSON.stringify({
+        language_code: 'fr',
+        language_confidence: 0.9951,
+        utterances: [{ start: 0, end: 3000, text: 'Bienvenue a la reunion.', speaker: 'A' }],
+      }),
+    });
+    const callStructured: CallStructured = vi.fn();
+
+    const outcome = await runSegmentationOnce({ supabase: client, callStructured });
+
+    expect(outcome.kind).toBe('failed');
+    if (outcome.kind === 'failed') {
+      expect(outcome.message).toMatch(/transcript language is fr \(confidence 0\.9951\)/);
+    }
+    expect(callStructured).not.toHaveBeenCalled();
+    expect(updateCalls.find((c) => c.patch.status === 'failed')).toBeDefined();
+    expect(rpcCalls.some((c) => c.fn === 'complete_segmentation')).toBe(false);
+  });
+
   it('marks failed when claimed row is missing transcript_url', async () => {
     const { client, updateCalls } = makeStubClient({
       claimRow: { id: 'meeting-3', transcript_url: null, duration_seconds: 600 },
