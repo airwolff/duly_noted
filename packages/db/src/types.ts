@@ -389,6 +389,11 @@ export interface Database {
           full_text_weight?: number;
           semantic_weight?: number;
           rrf_k?: number;
+          p_town_slug?: string | null;
+          p_board_slug?: string | null;
+          p_date_from?: string | null;
+          p_date_to?: string | null;
+          p_marker_types?: string[] | null;
         };
         Returns: {
           segment_id: string;
