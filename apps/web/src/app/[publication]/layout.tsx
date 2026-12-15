@@ -36,17 +36,10 @@ export default async function PublicationLayout({
               </span>
             )}
           </Link>
-          <div className="flex w-full flex-wrap items-center gap-4 sm:w-auto">
+          {/* Search lives on the home page and the search page, with its filters;
+              the masthead no longer carries a filterless copy of it. */}
+          <div className="flex flex-wrap items-center gap-4">
             <AccountLinks viewer={viewer} home={home} />
-            <form action={`${home}/search`} method="GET" role="search" className="w-full sm:w-64">
-              <input
-                type="search"
-                name="q"
-                placeholder="Search meetings…"
-                aria-label="Search meetings"
-                className="w-full rounded-md border border-stone-300 bg-stone-50 px-3 py-1.5 text-sm placeholder:text-stone-400 focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-700"
-              />
-            </form>
           </div>
         </div>
       </header>

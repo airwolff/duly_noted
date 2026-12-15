@@ -67,11 +67,11 @@ Use an email that has an account, plus one that doesn't.
 
 ## 5. Phone and keyboard
 
-| #   | Do this                                       | Expect                                                                                          |
-| --- | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 5.1 | On a phone, open a meeting page.              | The player fits the screen, text is readable without zooming, and play buttons are easy to tap. |
-| 5.2 | On a phone, play a THS meeting.               | It plays inline, not only in full screen.                                                       |
-| 5.3 | On desktop, press Tab through a meeting page. | You can reach the play buttons and search with the keyboard, and focus is visible.              |
+| #   | Do this                                                           | Expect                                                                                                                |
+| --- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 5.1 | On a phone, open a meeting page.                                  | The player fits the screen, text is readable without zooming, and play buttons are easy to tap.                       |
+| 5.2 | On a phone, play a THS meeting.                                   | It plays inline, not only in full screen.                                                                             |
+| 5.3 | On desktop, press Tab through a meeting page, then the home page. | You can reach the play buttons, and on the home page the search box and filters, with the keyboard. Focus is visible. |
 
 ## Covered by automated tests, not this list
 
