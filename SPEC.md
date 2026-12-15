@@ -507,6 +507,7 @@ create table public.segments (
   start_time_seconds  int  not null check (start_time_seconds >= 0),
   end_time_seconds    int  not null check (end_time_seconds > start_time_seconds),
   transcript_excerpt  text not null,
+  transcript_text     text,            -- full utterance text for the item (migration 20261215120000); null until written or backfilled
   created_at          timestamptz not null default now(),
   updated_at          timestamptz not null default now(),
   unique (meeting_id, sequence_order)
@@ -629,11 +630,13 @@ alter table public.segments
   add column search_tsv tsvector generated always as (
     setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
     setweight(to_tsvector('english', coalesce(description, '')), 'B') ||
-    setweight(to_tsvector('english', coalesce(transcript_excerpt, '')), 'C')
+    setweight(to_tsvector('english', coalesce(transcript_text, transcript_excerpt, '')), 'C')
   ) stored;
 ```
 
-Weights: A on `title`, B on `description`, C on `transcript_excerpt`. The semantic arm embeds the unweighted concatenation `title || ' ' || description || ' ' || transcript_excerpt`; weights are a lexical-arm-only concept.
+Weights: A on `title`, B on `description`, C on `transcript_text`, falling back to `transcript_excerpt` where it is null. The semantic arm embeds the unweighted concatenation `title || ' ' || description || ' ' || (transcript_text ?? transcript_excerpt)`, capped at 24,000 characters (`EMBEDDING_INPUT_MAX_CHARS`, margin under `text-embedding-3-small`'s 8,191-token limit); weights are a lexical-arm-only concept.
+
+**Full-text indexing (2026-12-14).** `segments.transcript_text` holds each agenda item's full utterance text, speaker-prefixed with no T-tokens, written by worker segmentation (`transcript_excerpt` stays the short display excerpt). Migration `20261215120000` adds the column, rebuilds `search_tsv` over it and re-creates `complete_segmentation` and `claim_embedding_meeting` with the `transcript_text` key. Dropping `search_tsv` cleared its anon column grant, so the migration re-grants it. Published meetings predating the column are filled by the one-off `pnpm -F worker backfill:transcript-text`, which reads `transcript.json`, writes only `transcript_text` and `embedding`, and re-embeds.
 
 **Indexes:**
 
@@ -645,7 +648,7 @@ Weights: A on `title`, B on `description`, C on `transcript_excerpt`. The semant
 - `claim_embedding_meeting()` — opens a transaction, `SELECT ... FOR UPDATE SKIP LOCKED` on a row at `status = 'embedding'` (LIMIT 1), atomic UPDATE to `status = 'embedding_inflight'`, commit, return the row plus its segments. Match Slice 4's `claim_summarizing_meeting()` shape; the segments JOIN is the only addition.
 - `complete_embedding(meeting_id uuid, segment_embeddings jsonb)` — atomically writes per-segment embeddings, advances status from `embedding_inflight` to `published`, with `WHERE status = 'embedding_inflight'` for write-side idempotency. The `segment_embeddings` argument is shaped as `[{"segment_id": "...", "embedding": [...]}, ...]`; the RPC iterates and writes per segment in a single transaction so partial writes are impossible.
 - `abandon_embedding_meeting(meeting_id uuid, error_text text)` — UPDATE from `embedding_inflight` to `failed` with `last_error` and `failed_at` set. Match Slice 3's failure-path style exactly.
-- `search_segments(query_text text, query_embedding extensions.vector(1536), match_count int, full_text_weight float default 1.0, semantic_weight float default 1.0, rrf_k int default 50)` — returns the top `match_count` segments by Reciprocal Rank Fusion, joined to parent meetings/boards/towns/publications for display context. The RPC runs with the caller's role (no `SECURITY DEFINER`); membership-aware RLS policies on segments and joined parents gate the result set. Implementation follows the Supabase hybrid-search reference pattern with RRF formula `weight_i / (rrf_k + rank_i)` per arm, summed, ordered descending. Since migration `20261213120000` the semantic arm drops segments at cosine distance 0.75 or more (see Stage 9). EXECUTE is granted to `authenticated` and, since ADR 0025, to `anon`.
+- `search_segments(query_text text, query_embedding extensions.vector(1536), match_count int, full_text_weight float default 1.0, semantic_weight float default 1.0, rrf_k int default 50, p_town_slug text default null, p_board_slug text default null, p_date_from date default null, p_date_to date default null, p_marker_types text[] default null)` — returns the top `match_count` segments by Reciprocal Rank Fusion, joined to parent meetings/boards/towns/publications for display context. The RPC runs with the caller's role (no `SECURITY DEFINER`); membership-aware RLS policies on segments and joined parents gate the result set. Implementation follows the Supabase hybrid-search reference pattern with RRF formula `weight_i / (rrf_k + rank_i)` per arm, summed, ordered descending. Since migration `20261213120000` the semantic arm drops segments at cosine distance 0.75 or more (see Stage 9). Since migration `20261215130000` it takes five optional filters (town slug, board slug, inclusive meeting-date range, `marker_type` list), all null by default, applied inside both the keyword and semantic CTEs before the top-N cut; the function stays SECURITY INVOKER and the cut-off and RRF are unchanged. EXECUTE is granted to `authenticated` and, since ADR 0025, to `anon`.
 
 **Trigger.** `set_updated_at()` already applies to `segments` from Slice 3; the new columns are covered.
 
@@ -873,7 +876,7 @@ The service-role key, the ASR vendor key, the embedding vendor key (`OPENAI_API_
 
 **Public read, per publication (ADR 0024).** `publications.public_read boolean not null default false` opts a single publication into anonymous reading. Anon SELECT policies on `publications`, `towns`, `boards`, `meetings`, and `segments` mirror the membership-scoped authenticated policies with the membership subquery replaced by the flag; meetings keep the `status = 'published'` gate. `search_segments` is granted to `anon` and, being SECURITY INVOKER, scopes its results through the same policies. Since ADR 0027 (2026-12-11) the four public-read policies apply to `authenticated` as well, so a signed-in non-member sees a public publication exactly as a signed-out visitor does; members' access is unchanged.
 
-The default is load-bearing: every existing and future publication is private unless someone deliberately flips the flag, so the paid, invitation-only path is what happens when nobody does anything. Turning public access off again is one `UPDATE` — no deploy, no migration. Grants to anon are column-scoped. On `meetings` they leave out `audio_url`, `asr_transcript_id`, `transcript_url`, `last_error`, `failed_at`, `ths_location_id` and `ths_stream_id`. On `boards` they leave out the ingestion settings (`youtube_channel_id`, `uploads_playlist_id`, `title_pattern`, `min_duration_seconds`, `auto_promote`, `ingest_since_days`, `ths_location_id`). `segments.search_tsv` and `segments.embedding` are granted, because `search_segments` reads them as the caller (ADR 0025). Since 2026-12-12, `authenticated` holds the same column lists on `meetings` and `boards` in place of table-wide SELECT, so a signed-in reader sees no more of a meeting or board than a signed-out one (audit 2026-12-11 F10).
+The default is load-bearing: every existing and future publication is private unless someone deliberately flips the flag, so the paid, invitation-only path is what happens when nobody does anything. Turning public access off again is one `UPDATE` — no deploy, no migration. Grants to anon are column-scoped. On `meetings` they leave out `audio_url`, `asr_transcript_id`, `transcript_url`, `last_error`, `failed_at`, `ths_location_id` and `ths_stream_id`. On `boards` they leave out the ingestion settings (`youtube_channel_id`, `uploads_playlist_id`, `title_pattern`, `min_duration_seconds`, `auto_promote`, `ingest_since_days`, `ths_location_id`). `segments.search_tsv` and `segments.embedding` are granted, because `search_segments` reads them as the caller (ADR 0025); the `search_tsv` grant is re-issued in migration `20261215120000`, which rebuilt the column. Since 2026-12-12, `authenticated` holds the same column lists on `meetings` and `boards` in place of table-wide SELECT, so a signed-in reader sees no more of a meeting or board than a signed-out one (audit 2026-12-11 F10).
 
 The signed-out root route falls through to a `public_read` publication before showing the no-access empty state, so an anonymous visitor lands on readable content rather than a dead end. Admin surfaces remain authenticated and membership-gated regardless of the flag.
 
@@ -1025,7 +1028,7 @@ The hybrid layout matches the locked product decision: summary at top, chaptered
 
 **Semantic distance cut-off.** The semantic arm keeps only segments under cosine distance 0.75 from the query embedding (migration `20261213120000`, audit 2026-12-11 F2). Before it, the nearest segments came back for any query, nonsense included, so the empty state and a short result list never happened. 0.75 was measured on the production corpus on 2026-12-13 (212 segments): on-topic queries (budget, road, school, snow plowing, zoning variance, fire department, sewer, property tax) had a nearest segment at 0.540–0.741, and off-topic ones at 0.748–0.848. Five of six off-topic queries return nothing; "sewer" keeps its one match at 0.741. The keyword arm has no cut-off. The value belongs to `text-embedding-3-small`, so changing the embedding model (ADR 0022) means measuring it again.
 
-The pattern follows Supabase's published hybrid-search reference (`supabase.com/docs/guides/ai/hybrid-search`) with two material adjustments: native 1536 dimensions (rather than the Matryoshka-truncated 512 used in Supabase's example) and weighted `tsvector` segments (A/B/C across title/description/transcript_excerpt) rather than a single unweighted content field.
+The pattern follows Supabase's published hybrid-search reference (`supabase.com/docs/guides/ai/hybrid-search`) with two material adjustments: native 1536 dimensions (rather than the Matryoshka-truncated 512 used in Supabase's example) and weighted `tsvector` segments (A/B/C across title/description/transcript_text) rather than a single unweighted content field.
 
 **URL structure.** Single new route, publication-scoped per Stage 8 convention, readable signed out on a `public_read` publication:
 
@@ -1039,18 +1042,19 @@ The page is a server component that reads `searchParams.q`, calls the Edge Funct
 **Page composition.**
 
 - Search input at the top. Submit via form action (GET) so the query lives in the URL and back-navigation works.
+- A server-rendered GET filter form (town, board, date range, item type). Filters live in the URL (`board=<town>/<board>`, repeated `types`) and "Show more" keeps them.
 - Result cards, ranked by RRF score. Each card shows: town name / board name / `meeting_date` / meeting title / segment title / `marker_type` badge / a snippet from `transcript_excerpt` (no `ts_headline` highlighting at v1; the snippet is the leading characters truncated). Click target = existing meeting page with a segment-id anchor.
 - "Show more" link appears when result count is at the configured `match_count` boundary. No deeper pagination at v1.
 - Empty-state copy ("No agenda items matched. Try different words.") when the query returns no results.
 
-**Edge Function `search`.** Lives at `supabase/functions/search/`. Receives `POST { query: string, match_count?: number }`. JWT verification stays on at the gateway (distinct from `asr-webhook`, a vendor callback): the token is the signed-in reader's session JWT, or the anon key for a signed-out reader. Embeds the query via OpenAI `text-embedding-3-small`, then calls the `search_segments` RPC with that token passed through, so it runs as `anon` or `authenticated` and RLS gates results. It supplies both the query string for the lexical arm and the embedding for the semantic arm, and returns the result set. Its only caller is `supabase.functions.invoke('search')` in the search page's server component, so it has no CORS handling (apps/web/CLAUDE.md §3).
+**Edge Function `search`.** Lives at `supabase/functions/search/`. Receives `POST { query: string, match_count?: number, town?: string, board?: string, from?: string, to?: string, types?: string[] }`; `board` requires `town`, `from` and `to` are real calendar dates with `from <= to`. JWT verification stays on at the gateway (distinct from `asr-webhook`, a vendor callback): the token is the signed-in reader's session JWT, or the anon key for a signed-out reader. Embeds the query via OpenAI `text-embedding-3-small`, then calls the `search_segments` RPC with that token passed through, so it runs as `anon` or `authenticated` and RLS gates results. It supplies both the query string for the lexical arm and the embedding for the semantic arm, and returns the result set. Its only caller is `supabase.functions.invoke('search')` in the search page's server component, so it has no CORS handling (apps/web/CLAUDE.md §3).
 
 The Edge Function is the only surface that holds `OPENAI_API_KEY` at query time. The worker holds the same key at index time. The web app holds neither and depends on the Edge Function for query embedding.
 
 **Embedding pipeline (worker side).** New `apps/worker/src/embedding/` handler picks up `embedding` rows via `claim_embedding_meeting()`, generates one embedding per segment via OpenAI (model `text-embedding-3-small`, dimensions 1536 native), writes via `complete_embedding`, advances the row to `published`. Failure path uses `abandon_embedding_meeting` to set `failed` with `last_error`. Failure modes mirror Stage 6:
 
 - OpenAI API timeout, 429, or 5xx: worker retries up to 3× with exponential backoff (1s, 4s, 16s); honors `retry-after` headers when present. After exhaustion, the row fails.
-- Length-bound coverage: `text-embedding-3-small` has an 8,192 token input cap. v1 inputs are structurally bounded by `TITLE_MAX_LEN` (120) + `DESCRIPTION_MAX_LEN` (1000), both in `packages/shared/src/segmentation/schemas.ts`, + `TRANSCRIPT_EXCERPT_MAX_LEN` (500, in `apps/worker/src/pipeline/segment.ts`): about 1,620 characters, roughly 400 tokens by the ~4-char-per-token proxy, far under 8K. `DESCRIPTION_MAX_LEN` went from 500 to 1000 in #28; the bound still holds. The structural bound is the operative contract. Revisit if any of those constants is raised or the embedding model is changed.
+- Length-bound coverage: `text-embedding-3-small` has an 8,191 token input limit. The embedding input is `title + description + (transcript_text ?? transcript_excerpt)`, and `transcript_text` has no structural bound, so the worker truncates the input at `EMBEDDING_INPUT_MAX_CHARS` (24,000 characters, in `packages/shared/src/embedding/inputs.ts`). At the ~4-characters-per-token proxy that is about 6,000 tokens, leaving roughly 2,000 tokens of margin for text that tokenizes denser than the proxy (names, numbers, punctuation). The truncation is the operative contract. Revisit if the cap is raised or the embedding model is changed.
 - Empty `segments` array at pickup: handler fails the row before any API call. Should not occur post-Slice-3.
 - Response-shape validation: each returned embedding is Zod-validated for length (must equal 1536) and element type (number) before persistence.
 
@@ -1073,7 +1077,7 @@ The `search_segments` RPC runs as the caller's role, so the membership-aware RLS
 
 **Out of scope at Slice 6.**
 
-- Faceted filters by `marker_type` (no chips). Defer until query-log data motivates the surface.
+- Per-value facet counts and filter chips. Plain filters (town, board, date range, item type) shipped 2026-12-14 (ADR 0021 amendment).
 - Autocomplete / typeahead.
 - `ts_headline`-driven snippet highlighting beyond basic substring rendering.
 - Embedded search bar in list pages — standalone route only.
@@ -1081,7 +1085,7 @@ The `search_segments` RPC runs as the caller's role, so the membership-aware RLS
 - Indexing `meetings.summary` (segments only; summary lives at the top of the meeting page where any segment hit lands).
 - Cross-publication search (single-tenant lock).
 
-**Cost expectation at v1 scale.** Backfill: <$0.01 at current corpus (single-digit published meetings, low-hundreds of segments, ~500 tokens per segment input). Recurring: ~$0.01/week per board ongoing at steady-state ingest. Query-time embeddings: ~$0.000002 per query at typical query length (well below 100 tokens). At any realistic v1 query volume, OpenAI cost is dominated by indexing, and indexing is negligible.
+**Cost expectation at v1 scale.** Backfill: <$0.01 at current corpus (single-digit published meetings, low-hundreds of segments, most segment inputs well under the 24,000-character cap, and a cap-length input is about 6,000 tokens). Recurring: ~$0.01/week per board ongoing at steady-state ingest. Query-time embeddings: ~$0.000002 per query at typical query length (well below 100 tokens). At any realistic v1 query volume, OpenAI cost is dominated by indexing, and indexing is negligible. At $0.02 per million tokens even a cap-length segment costs about $0.0001, so embeddings stay a fraction of a cent per meeting; the measured ~$0.67 per meeting-hour is dominated by ASR and the LLM calls.
 
 **Locked decisions.** ADR 0021 — Hybrid search via Postgres FTS + pgvector + SQL RRF. ADR 0022 — OpenAI text-embedding-3-small via Edge Function for query embedding. ADR 0020 — Reader UI v1 ships without search, superseded by Slice 6.
 

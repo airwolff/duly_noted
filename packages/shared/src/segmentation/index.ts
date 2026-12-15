@@ -1,3 +1,4 @@
+export { MARKER_TYPES } from './taxonomy.js';
 export type { MarkerType } from './taxonomy.js';
 
 export { buildTTokenInput, parseTTokenIndex, validateTTokens } from './t-tokens.js';

@@ -12,6 +12,9 @@ import {
   openaiEmbeddingResponseSchema,
 } from '../../../packages/shared/src/embedding/index.ts';
 
+// Canonical marker list (pure TS, no imports, so Deno-safe).
+import { MARKER_TYPES } from '../../../packages/shared/src/segmentation/taxonomy.ts';
+
 export const DEFAULT_MATCH_COUNT = 20;
 export const MAX_MATCH_COUNT = 50;
 
@@ -22,10 +25,30 @@ export interface SearchDeps {
   fetch: typeof fetch;
 }
 
-const requestSchema = z.object({
-  query: z.string().min(1).max(500),
-  match_count: z.number().int().positive().max(MAX_MATCH_COUNT).optional(),
-});
+const slugSchema = z.string().regex(/^[a-z0-9-]{1,64}$/);
+const dateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  // Round-trip rejects impossible dates (2026-02-30, 2026-13-01) that would
+  // otherwise fail the Postgres date cast as a 500.
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`);
+    return !isNaN(d.getTime()) && d.toISOString().startsWith(s);
+  });
+
+const requestSchema = z
+  .object({
+    query: z.string().min(1).max(500),
+    match_count: z.number().int().positive().max(MAX_MATCH_COUNT).optional(),
+    town: slugSchema.optional(),
+    board: slugSchema.optional(),
+    from: dateSchema.optional(),
+    to: dateSchema.optional(),
+    types: z.array(z.enum(MARKER_TYPES)).min(1).optional(),
+  })
+  .refine((v) => !v.board || v.town, { message: 'board requires town' })
+  // ISO dates compare correctly as strings.
+  .refine((v) => !v.from || !v.to || v.from <= v.to, { message: 'from is after to' });
 
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
@@ -99,6 +122,11 @@ export function createHandler(deps: SearchDeps): (request: Request) => Promise<R
       query_text: payload.query,
       query_embedding: queryEmbedding,
       match_count: payload.match_count ?? DEFAULT_MATCH_COUNT,
+      ...(payload.town && { p_town_slug: payload.town }),
+      ...(payload.board && { p_board_slug: payload.board }),
+      ...(payload.from && { p_date_from: payload.from }),
+      ...(payload.to && { p_date_to: payload.to }),
+      ...(payload.types && { p_marker_types: payload.types }),
     });
     if (error) {
       console.error(`search: rpc failed: ${error.message}`);
