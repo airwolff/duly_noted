@@ -330,6 +330,29 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
       }
     });
 
+    it('reads the reader columns of segments in A and P, but not their full transcript text', async () => {
+      for (const t of [a, p]) {
+        const row = await check(
+          memberA
+            .from('segments')
+            .select(
+              'id, meeting_id, sequence_order, marker_type, title, description, start_time_seconds, end_time_seconds, transcript_excerpt',
+            )
+            .eq('id', t.publishedSegmentId)
+            .single(),
+        );
+        expect(row.id).toBe(t.publishedSegmentId);
+
+        const full = await memberA
+          .from('segments')
+          .select('transcript_text')
+          .eq('id', t.publishedSegmentId);
+        expect(full.error, `transcript_text (${t === a ? 'A' : 'P'})`).not.toBeNull();
+        const star = await memberA.from('segments').select('*').eq('id', t.publishedSegmentId);
+        expect(star.error).not.toBeNull();
+      }
+    });
+
     it('cannot read the scaffold health table (F17)', async () => {
       for (const client of [memberA, anon]) {
         const { error } = await client.from('_scaffold_health').select('id').limit(1);
@@ -426,6 +449,14 @@ describe.skipIf(env === null)('tenant isolation (B7)', () => {
       // (apps/web/CLAUDE.md §4).
       const star = await anon.from('meetings').select('*').eq('id', p.publishedMeetingId);
       expect(star.error).not.toBeNull();
+    });
+
+    it("cannot read segments' full transcript text", async () => {
+      const { error } = await anon
+        .from('segments')
+        .select('transcript_text')
+        .eq('id', p.publishedSegmentId);
+      expect(error).not.toBeNull();
     });
 
     it("cannot read boards' ingestion settings", async () => {

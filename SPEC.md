@@ -877,6 +877,8 @@ The default is load-bearing: every existing and future publication is private un
 
 The signed-out root route falls through to a `public_read` publication before showing the no-access empty state, so an anonymous visitor lands on readable content rather than a dead end. Admin surfaces remain authenticated and membership-gated regardless of the flag.
 
+Since 2026-12-15, `authenticated` also holds anon's column list on `segments` in place of table-wide SELECT (migration `20261215140000`). `segments.transcript_text`, each agenda item's full transcript text, is in neither reader role's list. Search indexes it through `search_tsv`, the worker reads it as `service_role`, and no reader selects it. The same F10 rule applies: a signed-in reader sees no more of a segment than a signed-out one. Granting it to both roles is one line if a reader surface ever needs it.
+
 **Invitations and admin onboarding (Slice 7).**
 
 Membership provisioning is invitation-based, not self-serve. The invitation lifecycle:
