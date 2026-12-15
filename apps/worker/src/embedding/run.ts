@@ -26,6 +26,7 @@ const claimSegmentSchema = z.object({
   title: z.string(),
   description: z.string(),
   transcript_excerpt: z.string(),
+  transcript_text: z.string().nullable().optional(),
 });
 
 const claimSegmentsSchema = z.array(claimSegmentSchema);
@@ -99,6 +100,7 @@ export async function runEmbeddingOnce(deps: EmbeddingDeps): Promise<EmbeddingOu
         title: s.title,
         description: s.description,
         transcript_excerpt: s.transcript_excerpt,
+        transcript_text: s.transcript_text,
       }),
     );
     const embeddings = await deps.embed(inputs);

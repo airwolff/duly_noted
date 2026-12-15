@@ -22,3 +22,5 @@ export * from './summarization/index.js';
 export * from './embedding/index.js';
 
 export * from './ths/index.js';
+
+export * from './transcript/index.js';

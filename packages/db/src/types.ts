@@ -278,6 +278,7 @@ export interface Database {
           start_time_seconds: number;
           end_time_seconds: number;
           transcript_excerpt: string;
+          transcript_text: string | null;
           created_at: string;
           updated_at: string;
           embedding: string | null;
@@ -293,6 +294,7 @@ export interface Database {
           start_time_seconds: number;
           end_time_seconds: number;
           transcript_excerpt: string;
+          transcript_text?: string | null;
           created_at?: string;
           updated_at?: string;
           embedding?: string | null;
@@ -307,6 +309,7 @@ export interface Database {
           start_time_seconds?: number;
           end_time_seconds?: number;
           transcript_excerpt?: string;
+          transcript_text?: string | null;
           created_at?: string;
           updated_at?: string;
           embedding?: string | null;

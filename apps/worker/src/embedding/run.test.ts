@@ -16,6 +16,7 @@ interface ClaimSegment {
   title: string;
   description: string;
   transcript_excerpt: string;
+  transcript_text?: string | null;
 }
 
 interface StubOptions {
@@ -113,6 +114,32 @@ describe('runEmbeddingOnce', () => {
     expect(args.p_segment_embeddings).toHaveLength(2);
     expect(args.p_segment_embeddings[0]!.segment_id).toBe(baseSegments[0]!.id);
     expect(args.p_segment_embeddings[0]!.embedding).toHaveLength(EMBEDDING_DIMENSIONS);
+  });
+
+  it('embeds transcript_text when the claimed segment has it', async () => {
+    const { client } = makeStubClient({
+      claim: {
+        id: 'meeting-1',
+        segments: [{ ...baseSegments[0]!, transcript_text: 'the full agenda item text' }],
+      },
+    });
+    const embed: CallEmbedder = vi.fn().mockResolvedValueOnce([dummyVector()]);
+    await runEmbeddingOnce({ supabase: client, embed });
+    const inputs = (embed as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0]!;
+    expect(inputs).toEqual([
+      'Call to order Chair calls the meeting to order. the full agenda item text',
+    ]);
+  });
+
+  it('parses an old RPC shape without transcript_text and embeds the excerpt', async () => {
+    const { client } = makeStubClient({
+      claim: { id: 'meeting-1', segments: [baseSegments[0]!] },
+    });
+    const embed: CallEmbedder = vi.fn().mockResolvedValueOnce([dummyVector()]);
+    const outcome = await runEmbeddingOnce({ supabase: client, embed });
+    expect(outcome.kind).toBe('embedded');
+    const inputs = (embed as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0]!;
+    expect(inputs[0]).toContain('This meeting is called to order.');
   });
 
   it('abandons when the claimed meeting has no segments (no embedder call)', async () => {
