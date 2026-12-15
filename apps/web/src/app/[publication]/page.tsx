@@ -2,6 +2,9 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getSupabaseServerClient } from '@/lib/supabase-server.js';
 import { resolvePublication } from '@/lib/resolvers.js';
+import { loadSearchFilterOptions } from '@/lib/search-filter-options.js';
+import { SearchInput } from '@/components/search-input.js';
+import { SearchFiltersForm } from '@/components/search-filters-form.js';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
@@ -16,20 +19,7 @@ export default async function PublicationPage({
   const publication = await resolvePublication(supabase, pubSlug);
   if (!publication) notFound();
 
-  // Towns with their boards in one round trip, so the landing page goes
-  // straight to something readable instead of a one-item town list.
-  const { data: rawTowns } = await supabase
-    .from('towns')
-    .select('id, slug, name, boards(id, slug, name)')
-    .eq('publication_id', publication.id)
-    .order('name');
-
-  const towns = rawTowns as Array<{
-    id: string;
-    slug: string;
-    name: string;
-    boards: Array<{ id: string; slug: string; name: string }>;
-  }> | null;
+  const { towns, boards, meetingTypes } = await loadSearchFilterOptions(supabase, publication.id);
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10 sm:px-8">
@@ -38,8 +28,12 @@ export default async function PublicationPage({
         Local government meetings, summarized. Each meeting is broken into its agenda items, and
         every item links to the moment in the video where it was discussed.
       </p>
+      <div className="mt-8">
+        <SearchInput action={`/${publication.slug}/search`} />
+        <SearchFiltersForm query="" filters={{}} towns={towns} meetingTypes={meetingTypes} />
+      </div>
       <div className="mt-10 space-y-8">
-        {(towns ?? []).map((t) => (
+        {towns.map((t) => (
           <section key={t.id}>
             <h2 className="text-sm font-semibold uppercase tracking-wide text-stone-500">
               <Link href={`/${publication.slug}/${t.slug}`} className="hover:underline">
@@ -47,7 +41,8 @@ export default async function PublicationPage({
               </Link>
             </h2>
             <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-              {[...t.boards]
+              {boards
+                .filter((b) => b.townId === t.id)
                 .sort((a, b) => a.name.localeCompare(b.name))
                 .map((b) => (
                   <li key={b.id}>

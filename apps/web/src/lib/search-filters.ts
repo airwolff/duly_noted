@@ -11,6 +11,8 @@ export interface SearchFilters {
 type RawParams = Record<string, string | string[] | undefined>;
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// Matches the Edge Function's slug cap.
+const MAX_SLUG_LENGTH = 64;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Plural labels used in the filter summary line. */
@@ -32,7 +34,7 @@ function all(v: string | string[] | undefined): string[] {
 }
 
 function validSlug(v: string | undefined): string | undefined {
-  return v !== undefined && SLUG.test(v) ? v : undefined;
+  return v !== undefined && v.length <= MAX_SLUG_LENGTH && SLUG.test(v) ? v : undefined;
 }
 
 function validDate(v: string | undefined): string | undefined {
@@ -51,12 +53,18 @@ export function parseSearchFilters(sp: RawParams): SearchFilters {
   let town = validSlug(first(sp.town));
   const rawBoard = first(sp.board);
   if (rawBoard !== undefined) {
-    const parts = rawBoard.split('/');
-    const bTown = validSlug(parts[0]);
-    const bBoard = validSlug(parts[1]);
-    if (parts.length === 2 && bTown && bBoard) {
-      town = bTown;
-      out.board = bBoard;
+    if (rawBoard.includes('/')) {
+      // Legacy `<town>/<board>` form: the slash form's town wins.
+      const parts = rawBoard.split('/');
+      const bTown = validSlug(parts[0]);
+      const bBoard = validSlug(parts[1]);
+      if (parts.length === 2 && bTown && bBoard) {
+        town = bTown;
+        out.board = bBoard;
+      }
+    } else {
+      const board = validSlug(rawBoard);
+      if (board) out.board = board;
     }
   }
   if (town) out.town = town;
@@ -82,8 +90,8 @@ export function parseSearchFilters(sp: RawParams): SearchFilters {
 
 export function searchFiltersToParams(f: SearchFilters): URLSearchParams {
   const p = new URLSearchParams();
-  if (f.board && f.town) p.set('board', `${f.town}/${f.board}`);
-  else if (f.town) p.set('town', f.town);
+  if (f.town) p.set('town', f.town);
+  if (f.board) p.set('board', f.board);
   if (f.from) p.set('from', f.from);
   if (f.to) p.set('to', f.to);
   for (const t of f.types ?? []) p.append('types', t);
@@ -94,7 +102,7 @@ export function searchFiltersToParams(f: SearchFilters): URLSearchParams {
 export function searchFiltersToBody(f: SearchFilters): SearchFilters {
   const body: SearchFilters = {};
   if (f.town) body.town = f.town;
-  if (f.town && f.board) body.board = f.board;
+  if (f.board) body.board = f.board;
   if (f.from) body.from = f.from;
   if (f.to) body.to = f.to;
   if (f.types && f.types.length > 0) body.types = f.types;
@@ -113,15 +121,15 @@ function formatDay(iso: string): string {
 
 /**
  * One-line summary of the active filters, or null when none are set.
- * `names.boards` is keyed by `<town>/<board>` slug pair.
+ * `names.meetingTypes` maps a board slug to its meeting-type label.
  */
 export function describeSearchFilters(
   f: SearchFilters,
-  names: { towns: Map<string, string>; boards: Map<string, string> },
+  names: { towns: Map<string, string>; meetingTypes: Map<string, string> },
 ): string | null {
   const parts: string[] = [];
   if (f.town) parts.push(names.towns.get(f.town) ?? f.town);
-  if (f.board) parts.push(names.boards.get(`${f.town ?? ''}/${f.board}`) ?? f.board);
+  if (f.board) parts.push(names.meetingTypes.get(f.board) ?? f.board);
   if (f.from && f.to) parts.push(`${formatDay(f.from)} – ${formatDay(f.to)}`);
   else if (f.from) parts.push(`From ${formatDay(f.from)}`);
   else if (f.to) parts.push(`Through ${formatDay(f.to)}`);

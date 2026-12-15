@@ -47,7 +47,7 @@ const invalidBodies: Array<[string, unknown]> = [
   ['a non-integer match_count', { query: 'budget', match_count: 1.5 }],
   ['a zero match_count', { query: 'budget', match_count: 0 }],
   ['a match_count over the cap', { query: 'budget', match_count: MAX_MATCH_COUNT + 1 }],
-  ['board without town', { query: 'budget', board: 'select-board' }],
+  ['a board slug over 64 characters', { query: 'budget', board: 'a'.repeat(65) }],
   ['from after to', { query: 'budget', from: '2026-12-31', to: '2026-01-01' }],
   ['an unknown type', { query: 'budget', types: ['BOGUS'] }],
   ['a malformed date', { query: 'budget', from: '2026-1-1' }],
@@ -115,6 +115,19 @@ Deno.test('passes filters to search_segments', async () => {
     p_date_from: '2026-01-01',
     p_date_to: '2026-12-31',
     p_marker_types: ['VOTE'],
+  });
+});
+
+Deno.test('passes a board without a town through', async () => {
+  const { db, handler } = setup();
+  const res = await handler(jsonRequest({ query: 'budget', board: 'select-board' }, AUTH));
+  strictEqual(res.status, 200);
+  const args = db.rpcs[0]!.args as Record<string, unknown>;
+  deepStrictEqual(args, {
+    query_text: 'budget',
+    query_embedding: args.query_embedding,
+    match_count: DEFAULT_MATCH_COUNT,
+    p_board_slug: 'select-board',
   });
 });
 

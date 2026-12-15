@@ -2,12 +2,19 @@
 // `form` attribute, so the query and the filters always submit together.
 export const SEARCH_FORM_ID = 'search-form';
 
-export function SearchInput({ defaultQuery }: { defaultQuery?: string }) {
+export function SearchInput({
+  defaultQuery,
+  action = '',
+}: {
+  defaultQuery?: string;
+  action?: string;
+}) {
   return (
-    <form id={SEARCH_FORM_ID} action="" method="GET" role="search" className="flex gap-2">
+    <form id={SEARCH_FORM_ID} action={action} method="GET" role="search" className="flex gap-2">
       <input
         type="search"
         name="q"
+        maxLength={500}
         defaultValue={defaultQuery}
         placeholder="Try “budget”, “road paving”, or a person’s name"
         aria-label="Search query"
