@@ -122,9 +122,11 @@ export function SearchFiltersForm({
           >
             Apply
           </button>
-          <a href={clearHref} className="text-sm text-blue-800 hover:underline">
-            Clear filters
-          </a>
+          {hasAny(filters) && (
+            <a href={clearHref} className="text-sm text-blue-800 hover:underline">
+              Clear filters
+            </a>
+          )}
         </div>
       </div>
     </details>

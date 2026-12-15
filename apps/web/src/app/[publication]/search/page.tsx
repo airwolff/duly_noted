@@ -33,7 +33,8 @@ export default async function SearchPage({
 }) {
   const { publication: pSlug } = await params;
   const sp = await searchParams;
-  const query = (typeof sp.q === 'string' ? sp.q : '').trim();
+  // Capped at the search Edge Function's 500-character limit.
+  const query = (typeof sp.q === 'string' ? sp.q : '').trim().slice(0, 500).trim();
   const filters = parseSearchFilters(sp);
   const matchCount = sp.more === '1' ? SHOW_MORE_MATCH_COUNT : DEFAULT_MATCH_COUNT;
 

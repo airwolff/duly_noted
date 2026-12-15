@@ -14,6 +14,7 @@ export function SearchInput({
       <input
         type="search"
         name="q"
+        maxLength={500}
         defaultValue={defaultQuery}
         placeholder="Try “budget”, “road paving”, or a person’s name"
         aria-label="Search query"

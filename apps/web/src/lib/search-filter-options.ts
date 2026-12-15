@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from '@duly-noted/db';
 
 export interface FilterTownRow {
   id: string;
@@ -49,7 +50,7 @@ export function buildMeetingTypeOptions(
  * it works for anonymous visitors. Errors are logged and yield empty options.
  */
 export async function loadSearchFilterOptions(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   publicationId: string,
 ): Promise<SearchFilterOptions> {
   const { data: townRows, error: townError } = await supabase

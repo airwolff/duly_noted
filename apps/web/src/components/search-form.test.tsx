@@ -60,8 +60,13 @@ describe('search box and filters share one form', () => {
     expect(sel.querySelectorAll('optgroup')).toHaveLength(0);
   });
 
-  it('Clear filters keeps the query', () => {
+  it('hides Clear filters when no filter is set', () => {
     renderBoth('road paving');
+    expect(screen.queryByRole('link', { name: 'Clear filters' })).toBeNull();
+  });
+
+  it('Clear filters keeps the query', () => {
+    renderBoth('road paving', { town: 'alpha' });
     expect(screen.getByRole('link', { name: 'Clear filters' })).toHaveAttribute(
       'href',
       '?q=road%20paving',
