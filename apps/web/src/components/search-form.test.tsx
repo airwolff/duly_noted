@@ -4,15 +4,21 @@ import { SearchInput, SEARCH_FORM_ID } from './search-input.js';
 import { SearchFiltersForm } from './search-filters-form.js';
 
 const towns = [{ slug: 'alpha', name: 'Alpha' }];
-const boards = [
-  { townSlug: 'alpha', townName: 'Alpha', slug: 'select-board', name: 'Select Board' },
+const meetingTypes = [
+  { slug: 'planning-board', label: 'Planning Board' },
+  { slug: 'select-board', label: 'Select Board' },
 ];
 
 function renderBoth(query = 'budget', filters = {}) {
   return render(
     <>
       <SearchInput defaultQuery={query} />
-      <SearchFiltersForm query={query} filters={filters} towns={towns} boards={boards} />
+      <SearchFiltersForm
+        query={query}
+        filters={filters}
+        towns={towns}
+        meetingTypes={meetingTypes}
+      />
     </>,
   );
 }
@@ -30,7 +36,7 @@ describe('search box and filters share one form', () => {
     expect(form).toHaveAttribute('id', SEARCH_FORM_ID);
     const controls = [
       screen.getByLabelText('Town'),
-      screen.getByLabelText('Board'),
+      screen.getByLabelText('Meeting type'),
       screen.getByLabelText('From'),
       screen.getByLabelText('To'),
       screen.getByLabelText('Vote'),
@@ -40,6 +46,18 @@ describe('search box and filters share one form', () => {
     // jsdom resolves the form owner from the form attribute.
     expect((screen.getByLabelText('Town') as HTMLSelectElement).form).toBe(form);
     expect((screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement).form).toBe(form);
+  });
+
+  it('renders one meeting-type option per slug, plus All', () => {
+    renderBoth('budget', { board: 'select-board' });
+    const sel = screen.getByLabelText('Meeting type') as HTMLSelectElement;
+    expect([...sel.options].map((o) => [o.value, o.textContent])).toEqual([
+      ['', 'All meeting types'],
+      ['planning-board', 'Planning Board'],
+      ['select-board', 'Select Board'],
+    ]);
+    expect(sel.value).toBe('select-board');
+    expect(sel.querySelectorAll('optgroup')).toHaveLength(0);
   });
 
   it('Clear filters keeps the query', () => {

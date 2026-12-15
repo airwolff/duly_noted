@@ -62,6 +62,7 @@ Search now indexes the full transcript and accepts plain filters.
 - **Known limit (accepted).** Postgres caps `tsvector` positions at 16,383, so in an exceptionally long agenda item (roughly over 16,000 words) late words lose position data. Phrase matching and `ts_rank_cd` proximity degrade there.
 - **Filters.** `search_segments` takes optional `p_town_slug`, `p_board_slug`, `p_date_from`, `p_date_to` (inclusive) and `p_marker_types`, applied inside both arms before the top-N cut. It stays SECURITY INVOKER; the 0.75 cut-off and RRF are unchanged. The `search` Edge Function and the search page expose them as `town`, `board`, `from`, `to` and `types`.
 - **Still deferred.** Per-value counts (true facets), autocomplete, `ts_headline` snippets, and pagination beyond "Show more".
+- **2026-12-15.** The board filter is a meeting type across towns: `board=<slug>` works without `town`, and the filter panel also appears on the publication homepage.
 
 ## Alternatives considered
 

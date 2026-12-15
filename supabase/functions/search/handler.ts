@@ -46,7 +46,6 @@ const requestSchema = z
     to: dateSchema.optional(),
     types: z.array(z.enum(MARKER_TYPES)).min(1).optional(),
   })
-  .refine((v) => !v.board || v.town, { message: 'board requires town' })
   // ISO dates compare correctly as strings.
   .refine((v) => !v.from || !v.to || v.from <= v.to, { message: 'from is after to' });
 

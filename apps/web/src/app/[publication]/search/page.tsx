@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { getSupabaseServerClient } from '@/lib/supabase-server.js';
 import { resolvePublication } from '@/lib/resolvers.js';
 import { SearchInput } from '@/components/search-input.js';
+import { loadSearchFilterOptions } from '@/lib/search-filter-options.js';
 import { SearchFiltersForm } from '@/components/search-filters-form.js';
 import {
   describeSearchFilters,
@@ -40,22 +41,10 @@ export default async function SearchPage({
   const publication = await resolvePublication(supabase, pSlug);
   if (!publication) notFound();
 
-  const [{ data: townRows }, { data: boardRows }] = await Promise.all([
-    supabase.from('towns').select('slug, name').eq('publication_id', publication.id).order('name'),
-    supabase
-      .from('boards')
-      .select('slug, name, towns!inner(slug, name, publication_id)')
-      .eq('towns.publication_id', publication.id)
-      .order('name'),
-  ]);
-  const towns = townRows ?? [];
-  const boards = (boardRows ?? []).flatMap((b) => {
-    const t = Array.isArray(b.towns) ? b.towns[0] : b.towns;
-    return t ? [{ townSlug: t.slug, townName: t.name, slug: b.slug, name: b.name }] : [];
-  });
+  const { towns, meetingTypes } = await loadSearchFilterOptions(supabase, publication.id);
   const filterSummary = describeSearchFilters(filters, {
     towns: new Map(towns.map((t) => [t.slug, t.name])),
-    boards: new Map(boards.map((b) => [`${b.townSlug}/${b.slug}`, b.name])),
+    meetingTypes: new Map(meetingTypes.map((m) => [m.slug, m.label])),
   });
 
   let results: SearchResult[] = [];
@@ -89,7 +78,12 @@ export default async function SearchPage({
       </p>
       <div className="mt-6">
         <SearchInput defaultQuery={query} />
-        <SearchFiltersForm query={query} filters={filters} towns={towns} boards={boards} />
+        <SearchFiltersForm
+          query={query}
+          filters={filters}
+          towns={towns}
+          meetingTypes={meetingTypes}
+        />
       </div>
 
       {errorMessage && (

@@ -14,11 +14,9 @@ export interface FilterTown {
   slug: string;
   name: string;
 }
-export interface FilterBoard {
-  townSlug: string;
-  townName: string;
+export interface FilterMeetingType {
   slug: string;
-  name: string;
+  label: string;
 }
 
 const F = { form: SEARCH_FORM_ID } as const;
@@ -29,20 +27,13 @@ export function SearchFiltersForm({
   query,
   filters,
   towns,
-  boards,
+  meetingTypes,
 }: {
   query: string;
   filters: SearchFilters;
   towns: FilterTown[];
-  boards: FilterBoard[];
+  meetingTypes: FilterMeetingType[];
 }) {
-  const selectedBoard = filters.town && filters.board ? `${filters.town}/${filters.board}` : '';
-  const boardsByTown = new Map<string, { townName: string; items: FilterBoard[] }>();
-  for (const b of boards) {
-    const g = boardsByTown.get(b.townSlug) ?? { townName: b.townName, items: [] };
-    g.items.push(b);
-    boardsByTown.set(b.townSlug, g);
-  }
   const clearHref = query ? `?q=${encodeURIComponent(query)}` : '?';
 
   return (
@@ -58,7 +49,7 @@ export function SearchFiltersForm({
             <select
               {...F}
               name="town"
-              defaultValue={selectedBoard ? '' : (filters.town ?? '')}
+              defaultValue={filters.town ?? ''}
               className={`mt-1 block w-full ${FIELD}`}
             >
               <option value="">All towns</option>
@@ -70,22 +61,18 @@ export function SearchFiltersForm({
             </select>
           </label>
           <label className="block text-sm text-stone-700">
-            Board
+            Meeting type
             <select
               {...F}
               name="board"
-              defaultValue={selectedBoard}
+              defaultValue={filters.board ?? ''}
               className={`mt-1 block w-full ${FIELD}`}
             >
-              <option value="">All boards</option>
-              {[...boardsByTown.entries()].map(([townSlug, g]) => (
-                <optgroup key={townSlug} label={g.townName}>
-                  {g.items.map((b) => (
-                    <option key={`${townSlug}/${b.slug}`} value={`${townSlug}/${b.slug}`}>
-                      {b.name}
-                    </option>
-                  ))}
-                </optgroup>
+              <option value="">All meeting types</option>
+              {meetingTypes.map((m) => (
+                <option key={m.slug} value={m.slug}>
+                  {m.label}
+                </option>
               ))}
             </select>
           </label>
