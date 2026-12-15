@@ -55,8 +55,15 @@ export function buildTranscodeArgs(
  * is ~130 kbps, so a 2.3-hour meeting was ~130 MB through the residential
  * proxy — slow enough that downloads 403'd partway, and billed per GB.
  * Speech transcribes fine at 50 kbps; AssemblyAI resamples to 16 kHz anyway.
+ *
+ * Original-language track first: YouTube auto-dubbing adds translated audio
+ * tracks, and a bare `worstaudio` can pick one (a French dub of an English
+ * meeting was once transcribed and published). The original track's
+ * `format_note` contains "original", e.g. "English (US) original (default),
+ * medium". Videos with no track labels fall through to the unfiltered pair.
  */
-export const AUDIO_FORMAT = 'worstaudio[acodec=opus]/worstaudio';
+export const AUDIO_FORMAT =
+  'worstaudio[acodec=opus][format_note*=original]/worstaudio[format_note*=original]/worstaudio[acodec=opus]/worstaudio';
 
 /**
  * Input options for reading a THS HLS stream. `-nostdin` keeps ffmpeg from
