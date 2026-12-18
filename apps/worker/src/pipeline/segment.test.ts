@@ -16,6 +16,7 @@ import {
   STEP_3_CONTEXT_AFTER,
   STEP_3_CONTEXT_BEFORE,
   VOTE_RESULT_PATTERN,
+  VOTE_RESULT_SCAN_CHARS,
   dedupeMarkers,
   runSegmentationOnce,
   segmentTranscript,
@@ -929,22 +930,45 @@ describe('shiftVoteResultMarkers', () => {
     'Questions on the plan.',
   ]);
 
-  it('matches vote-result phrasings and not plain speech', () => {
-    for (const text of [
-      'all in favor',
-      'All those in favour say aye',
-      'The motion carries.',
-      'motion passed',
-      'It passes unanimously.',
-      'That is 4-0-0.',
-      '3 to 2',
-      'The ayes have it.',
-    ]) {
-      expect(VOTE_RESULT_PATTERN.test(text)).toBe(true);
-    }
-    for (const text of ['Next item is the comp plan.', 'Three to two.', 'Line 3.']) {
-      expect(VOTE_RESULT_PATTERN.test(text)).toBe(false);
-    }
+  it.each([
+    'all in favor? aye. 4-0-0. Next is the comp plan',
+    'motion carries. Moving on to',
+    'passed 4 to 1',
+    'approved unanimously',
+    'the ayes have it',
+    'All those in favour say aye',
+    'The motion failed.',
+    'The vote is 3 to 2.',
+  ])('matches the vote result %j', (text) => {
+    expect(VOTE_RESULT_PATTERN.test(text)).toBe(true);
+  });
+
+  it.each([
+    'each speaker gets 2 to 3 minutes',
+    'the fair runs 7 to 9 pm',
+    'the meeting on 12-18-2026',
+    'the 24-25 budget',
+    'Section 3-2',
+    "by unanimous consent we'll take item 7",
+    'all in favor of the park',
+    'Next item is the comp plan.',
+  ])('does not match %j', (text) => {
+    expect(VOTE_RESULT_PATTERN.test(text)).toBe(false);
+  });
+
+  it('only scans the first VOTE_RESULT_SCAN_CHARS characters of the utterance', () => {
+    expect(VOTE_RESULT_SCAN_CHARS).toBe(300);
+    const late = utterancesOf([
+      'I move we approve the paving bid.',
+      `${'Next we turn to the comp plan. '.repeat(10)}The motion carries.`,
+      'The comp plan draft is in your packet.',
+    ]);
+    expect(late[1]!.text.indexOf('motion carries')).toBeGreaterThan(VOTE_RESULT_SCAN_CHARS);
+    const markers: Step1Marker[] = [
+      { marker_type: 'VOTE', start_token: '[T0]' },
+      { marker_type: 'AGENDA_ITEM', start_token: '[T1]' },
+    ];
+    expect(shiftVoteResultMarkers(markers, late)).toEqual(markers);
   });
 
   it('moves the next marker past a vote result that opens it', () => {
@@ -1027,5 +1051,162 @@ describe('shiftVoteResultMarkers', () => {
     const step2 = callsOf(callStructured).filter((c) => c.systemPrompt === STEP_2_SYSTEM_PROMPT);
     expect(step2).toHaveLength(1);
     expect(step2[0]!.userPrompt).toContain('start_token: [T4]');
+  });
+});
+
+describe('segmentTranscript: fix round 1', () => {
+  function withTexts(texts: Record<number, string>): Utterance[] {
+    return fiveMinuteUtterances().map((u, i) => ({ ...u, text: texts[i] ?? u.text }));
+  }
+
+  it('does not shift a marker a second time after the re-split merge', async () => {
+    const utterances = withTexts({
+      2: 'All in favor? Aye. 4-0-0. Next is the comp plan.',
+      3: 'Motion carries. Moving on to the plan itself.',
+    });
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({
+        markers: [
+          { marker_type: 'VOTE', start_token: '[T0]' },
+          { marker_type: 'AGENDA_ITEM', start_token: '[T2]' },
+        ],
+      })
+      .mockResolvedValueOnce({ end_token: '[T9]' })
+      .mockResolvedValueOnce({ markers: [{ marker_type: 'DISCUSSION', start_token: '[T6]' }] })
+      .mockResolvedValue({ title: 'Item', description: 'Desc.' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    const { segments } = await segmentTranscript(callStructured, 'meeting-s', utterances);
+    log.mockRestore();
+
+    // The first pass moved the item from [T2] to [T3]; the second leaves it there.
+    expect(resplitCalls(callStructured)).toHaveLength(1);
+    expect(resplitCalls(callStructured)[0]!.userPrompt).toContain('marker at [T3]');
+    expect(segments.map((s) => s.transcript_text.split('\n')[0])).toEqual([
+      'A: Line 0.',
+      'A: Motion carries. Moving on to the plan itself.',
+      'A: Line 6.',
+    ]);
+  });
+
+  it('keeps the chapter and logs when the re-split call throws', async () => {
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({
+        markers: [
+          { marker_type: 'PROCEDURE', start_token: '[T0]' },
+          { marker_type: 'AGENDA_ITEM', start_token: '[T1]' },
+        ],
+      })
+      .mockResolvedValueOnce({ end_token: '[T9]' })
+      .mockRejectedValueOnce(new Error('anthropic response truncated at max_tokens=16000'))
+      .mockResolvedValue({ title: 'Item', description: 'Desc.' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const { segments } = await segmentTranscript(
+      callStructured,
+      'meeting-f',
+      fiveMinuteUtterances(),
+    );
+    const warned = warn.mock.calls.map((c) => String(c[0]));
+    warn.mockRestore();
+
+    expect(warned).toContain(
+      'step1-resplit-failed meeting_id=meeting-f start_token=[T1] error=anthropic response truncated at max_tokens=16000',
+    );
+    expect(segments.map((s) => [s.start_time_seconds, s.end_time_seconds])).toEqual([
+      [0, 300],
+      [300, 3000],
+    ]);
+  });
+
+  it('keeps the chapter, and logs no transcript text, when the re-split output fails to parse', async () => {
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({
+        markers: [
+          { marker_type: 'PROCEDURE', start_token: '[T0]' },
+          { marker_type: 'AGENDA_ITEM', start_token: '[T1]' },
+        ],
+      })
+      .mockResolvedValueOnce({ end_token: '[T9]' })
+      .mockResolvedValueOnce({ markers: [{ marker_type: 'Line 4.', start_token: '[T4]' }] })
+      .mockResolvedValue({ title: 'Item', description: 'Desc.' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const { segments } = await segmentTranscript(
+      callStructured,
+      'meeting-f',
+      fiveMinuteUtterances(),
+    );
+    const warned = warn.mock.calls.map((c) => String(c[0]));
+    warn.mockRestore();
+
+    const failed = warned.filter((w) => w.startsWith('step1-resplit-failed '));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatch(
+      /^step1-resplit-failed meeting_id=meeting-f start_token=\[T1\] error=/,
+    );
+    expect(failed[0]).not.toContain('Line 4.');
+    expect(segments).toHaveLength(2);
+    expect(segments[1]!.transcript_text.split('\n')).toHaveLength(9);
+  });
+
+  it('keeps executive-session text out of the re-split prompt', async () => {
+    const PRIVATE = 'Quillfeather Marrowby';
+    const utterances = [
+      'Welcome to the meeting.',
+      'I move that we enter into executive session to discuss a personnel matter.',
+      'Second.',
+      `The board discussed ${PRIVATE} and the confidential complaint.`,
+      `More confidential detail about ${PRIVATE}.`,
+      'I move that we exit executive session and return to regular session.',
+      'Next we turn to the road budget.',
+    ].map((text, i) => ({
+      start: i * FIVE_MINUTES_MS,
+      end: (i + 1) * FIVE_MINUTES_MS,
+      text,
+      speaker: 'A',
+    }));
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }] })
+      .mockResolvedValueOnce({ end_token: '[T6]' })
+      .mockResolvedValueOnce({ markers: [] })
+      .mockResolvedValue({ title: 'Item', description: 'Desc.' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    await segmentTranscript(callStructured, 'meeting-x', utterances);
+    log.mockRestore();
+
+    const resplits = resplitCalls(callStructured);
+    expect(resplits).toHaveLength(1);
+    expect(resplits[0]!.userPrompt).not.toContain(PRIVATE);
+    expect(resplits[0]!.userPrompt).toContain(EXECUTIVE_SESSION_PLACEHOLDER);
+  });
+
+  it('does not shift a re-split marker on the last chapter end past that end', async () => {
+    const utterances = withTexts({ 8: 'Motion carries 3-0-0.' });
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({
+        markers: [
+          { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
+          { marker_type: 'VOTE', start_token: '[T2]' },
+        ],
+      })
+      .mockResolvedValueOnce({ end_token: '[T8]' })
+      .mockResolvedValueOnce({ markers: [{ marker_type: 'DISCUSSION', start_token: '[T8]' }] })
+      .mockResolvedValue({ title: 'Item', description: 'Desc.' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    const { segments } = await segmentTranscript(callStructured, 'meeting-e', utterances);
+    log.mockRestore();
+
+    expect(segments).toHaveLength(3);
+    expect(segments[2]!.transcript_text).toBe('A: Motion carries 3-0-0.');
+    expect(segments[2]!.start_time_seconds).toBe(2400);
+    expect(segments[2]!.end_time_seconds).toBe(2700);
   });
 });

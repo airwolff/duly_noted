@@ -72,11 +72,19 @@ export const MARKER_PRIORITY: readonly MarkerType[] = [
 export const LONG_CHAPTER_SECONDS = 1800;
 
 /**
- * An announced vote result. When the utterance that opens a chapter matches
- * this and the chapter before it is a VOTE, the result belongs to the vote.
+ * A spoken vote call or result. When the utterance that opens a chapter
+ * matches this and the chapter before it is a VOTE, the result belongs to
+ * the vote. Bare number ranges ("2 to 3 minutes", "the 24-25 budget") do not
+ * match: a count needs a vote word before it, or three parts (4-0-0).
  */
 export const VOTE_RESULT_PATTERN =
-  /\ball (?:those )?in favou?r\b|\bmotion (?:carries|carried|passes|passed)\b|\bunanimous(?:ly)?\b|\b\d{1,2}\s*(?:-|to)\s*\d{1,2}(?:\s*(?:-|to)\s*\d{1,2})?\b|\bayes? have it\b/i;
+  /\ball (?:those )?in favou?r\b(?! of)|\bmotion (?:carries|carried|passes|passed|fails|failed)\b|\b(?:carries|carried|passes|passed|fails|failed|approved)\s+(?:unanimously|\d{1,2}\s*(?:-|to)\s*\d{1,2})\b|\bunanimously\b|\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,2}\b|\bayes? have it\b|\b(?:vote|votes|tally) (?:is|was|of) \d{1,2}\s*(?:-|to)\s*\d{1,2}\b/i;
+
+/**
+ * Only the start of an utterance is tested. In a merged utterance the result
+ * comes first and the next item's introduction after it.
+ */
+export const VOTE_RESULT_SCAN_CHARS = 300;
 
 /** Lines shown to step 3 on each side of a chapter, labelled as not part of it. */
 export const STEP_3_CONTEXT_BEFORE = 3;
@@ -231,20 +239,26 @@ export function dedupeMarkers(markers: Step1Marker[]): Step1Marker[] {
  * its vote. When the chapter before is a VOTE and the opening utterance
  * reads as a vote result, the next chapter starts one utterance later,
  * unless that would reach the following marker or run past the transcript.
- * Each marker moves at most once. Returns a new array.
+ * Each marker moves at most once per call. When `eligible` is given, only
+ * markers whose start token is in it may move, so a second pass can leave
+ * the first pass's markers alone. Returns a new array.
  */
 export function shiftVoteResultMarkers(
   markers: Step1Marker[],
   utterances: Utterance[],
+  eligible?: ReadonlySet<string>,
 ): Step1Marker[] {
   return markers.map((marker, i) => {
+    if (eligible && !eligible.has(marker.start_token)) return marker;
     const prev = markers[i - 1];
     if (!prev || prev.marker_type !== 'VOTE' || marker.marker_type === 'VOTE') {
       return marker;
     }
     const startIdx = tIndex(marker.start_token);
     const opening = utterances[startIdx];
-    if (!opening || !VOTE_RESULT_PATTERN.test(opening.text)) return marker;
+    if (!opening || !VOTE_RESULT_PATTERN.test(opening.text.slice(0, VOTE_RESULT_SCAN_CHARS))) {
+      return marker;
+    }
     const shifted = startIdx + 1;
     if (shifted >= utterances.length) return marker;
     const next = markers[i + 1];
@@ -272,10 +286,26 @@ function contiguousEnds(markers: Step1Marker[], lastEnd: string): string[] {
 }
 
 /**
+ * A log-safe description of a failed re-split. Parse errors are reduced to
+ * their issue paths and codes, and JSON errors to a fixed string, because
+ * their messages can quote model output, which can quote the transcript.
+ */
+function describeResplitError(err: unknown): string {
+  if (err instanceof ZodError) {
+    return `invalid step1 output (${err.issues.map((i) => `${i.path.join('.')}:${i.code}`).join(', ')})`;
+  }
+  if (err instanceof SyntaxError) return 'invalid JSON in step1 output';
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/\s+/g, ' ').slice(0, 200);
+}
+
+/**
  * One extra step-1 call for each chapter longer than LONG_CHAPTER_SECONDS,
  * over that chapter's lines only. Returned markers strictly inside the
  * chapter are kept as DISCUSSION; anything else is dropped. One round only:
- * the new chapters are not re-split. Returns the markers to add.
+ * the new chapters are not re-split. A call that throws or returns output
+ * that fails to parse is logged and leaves its chapter as it was; the meeting
+ * does not fail over an optional refinement. Returns the markers to add.
  */
 async function resplitLongChapters(
   callStructured: CallStructured,
@@ -305,13 +335,21 @@ async function resplitLongChapters(
 
     const minutes = Math.round(seconds / 60);
     const note = `This span is currently one chapter of about ${minutes} minutes, opened by a ${marker.marker_type} marker at ${marker.start_token}. Mark a DISCUSSION marker at each clear topic shift inside it. Do not return ${marker.start_token}. If the span is a single uninterrupted presentation, return an empty markers array.`;
-    const raw = await callStructured({
-      systemPrompt: STEP_1_SYSTEM_PROMPT,
-      userPrompt: `${note}\n\n${lines.slice(startIdx, endIdx + 1).join('\n')}`,
-      jsonSchema: step1JsonSchema,
-      maxTokens: STEP_1_MAX_TOKENS,
-    });
-    const parsed = step1OutputSchema.parse(raw);
+    let parsed: { markers: Step1Marker[] };
+    try {
+      const raw = await callStructured({
+        systemPrompt: STEP_1_SYSTEM_PROMPT,
+        userPrompt: `${note}\n\n${lines.slice(startIdx, endIdx + 1).join('\n')}`,
+        jsonSchema: step1JsonSchema,
+        maxTokens: STEP_1_MAX_TOKENS,
+      });
+      parsed = step1OutputSchema.parse(raw);
+    } catch (err) {
+      console.warn(
+        `step1-resplit-failed meeting_id=${meetingId} start_token=${marker.start_token} error=${describeResplitError(err)}`,
+      );
+      continue;
+    }
     const kept: Step1Marker[] = [];
     for (const m of parsed.markers) {
       const idx = parseTTokenIndex(m.start_token);
@@ -497,11 +535,13 @@ export async function segmentTranscript(
     const merged = [...markers, ...added].sort(
       (a, b) => tIndex(a.start_token) - tIndex(b.start_token),
     );
-    // Bounded at the last chapter's end, so a shift never moves the last
-    // marker past the end step 2 already chose.
+    // Only the added markers may move: the first pass already shifted the
+    // others, and a marker moves at most once. Bounded at the last chapter's
+    // end, so a shift never moves the last marker past the end step 2 chose.
     markers = shiftVoteResultMarkers(
       dedupeMarkers(merged),
       utterances.slice(0, tIndex(lastEnd) + 1),
+      new Set(added.map((m) => m.start_token)),
     );
     ends = contiguousEnds(markers, lastEnd);
   }
