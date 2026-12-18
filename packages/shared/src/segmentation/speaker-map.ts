@@ -25,17 +25,26 @@ export type { SpeakerIdentity, SpeakerMap } from './t-tokens.js';
  */
 export const SPEAKER_EVIDENCE_WINDOW = 2;
 
-/** A call-on quote must end within this many characters of the end of its line. */
-export const CALL_ON_TAIL_CHARS = 40;
+/** A call-on counts at most this many closing words (after the last comma). */
+export const CALL_ON_MAX_WORDS = 6;
 
 /**
- * Words with which a speaker identifies themselves. On the speaker's own
- * line, only the words after this cue in the quote can identify them.
+ * How a self-identification quote must start. "this is" also needs the
+ * quote to open the line.
  */
-export const SELF_ID_CUE = /\b(?:i'?m|i am|my name is|this is|speaking as|as (?:the|your))\b/i;
+export const SELF_ID_CUE = /^(?:i'?m|i am|my name is|this is)\b/i;
 
-/** A sentence break, not counting the period of a common title ("Mr. Smith"). */
-const SENTENCE_BREAK_RE = /(?<!\b(?:mr|mrs|ms|dr|st))[.?!]\s+(?=[\p{L}\p{N}])/iu;
+/** Thanking or referring to someone, which is not calling on the next speaker. */
+export const CALL_ON_REJECT = /\b(?:thank|thanks|said|says|mentioned|agree|agreed|like|per)\b/i;
+
+/** Sentence-ending punctuation, not counting the period of Mr, Mrs, Ms or Dr. */
+const SENTENCE_END = String.raw`(?<!\b(?:mr|mrs|ms|dr))[.?!]`;
+/** A sentence break inside a line: the punctuation, whitespace, then more text. */
+const SENTENCE_BREAK_RE = new RegExp(String.raw`${SENTENCE_END}\s+(?=\S)`, 'giu');
+const FIRST_SENTENCE_END_RE = new RegExp(SENTENCE_END, 'iu');
+
+/** Words a self-identification run may hold beyond the claimed name and role. */
+const RUN_IGNORED: ReadonlySet<string> = new Set(['the', 'your', 'a']);
 
 const ROLE_STOPWORDS: ReadonlySet<string> = new Set(['the', 'of', 'a']);
 
@@ -52,14 +61,17 @@ Each line looks like "[T12] B: text". The token in brackets numbers the line. Th
 Your task is to say who a speaker label is, by role (such as "Chair", "Town Manager" or "Treasurer") or by name, only from explicit evidence in the transcript. These are the only kinds of evidence:
 - A roll call: a name is called, and the speaker answers right after it ("Todd?" then "Here.").
 - A speaker introduces themselves by name or role ("I'm Todd, the town manager").
-- A speaker is addressed by name or role right before they speak ("Todd, your report").
-- The chair calls on a role ("Next is the town manager's report"), and that speaker speaks next.
+- A speaker is addressed by name or role right before they speak ("Next item, Todd?").
+- The chair calls on a role ("Next is the town manager's report."), and that speaker speaks next.
 
 Rules:
 - Never infer a role or a name from what someone says or how they talk. Running the meeting does not make a speaker the chair, and giving a report does not make a speaker the town manager, unless the transcript says so.
-- Automatic speaker separation sometimes merges several people under one label. If a label seems to cover more than one person, for example it answers to two different names, or it both calls the roll and answers it, return null for both role and name.
-- For each piece of evidence, return the token of the line it appears on and a quote: the exact words, copied from that line, that show who the speaker is. Only two kinds of quote count. On the speaker's own line, the quote must start with the words they introduce themselves with, such as "I'm", "my name is" or "as your", followed by the name or role. On another person's line, the quote must be the closing words of that line, and the speaker must be the next person to speak after it, within ${SPEAKER_EVIDENCE_WINDOW} lines.
-- Every word of a role or name you return must appear in your quotes. Spell a name exactly as it appears in the transcript; never correct or complete it.
+- Automatic speaker separation sometimes merges several people under one label. A label that answers to two different names gets null for both role and name. If a label seems to cover more than one person in any other way, for example it both calls the roll and answers it, return null for both role and name too.
+- For each piece of evidence, return the token of the line it appears on and a quote: the exact words, copied from that line, that show who the speaker is. Only two kinds of quote count:
+  - On the speaker's own line, a self-introduction: the quote must start with "I'm", "I am", "my name is", or "this is" at the very start of the line, followed only by the name, the role, or the name, a comma and the role ("I'm Todd, the town manager"). "I'm sorry, Tom" or "I'm with Todd" is not a self-introduction.
+  - On another person's line, a call-on: the closing words of the line's last sentence, after its last comma, that name the person called on ("Next item, Todd?"). The speaker must be the next person to speak after that line, within ${SPEAKER_EVIDENCE_WINDOW} lines.
+- Thanking or referring to someone is not calling on the next speaker. "Thank you, Mr. Pike" names the person who just spoke, and "as the town manager said" names someone else.
+- Each piece of evidence must support the whole name or the whole role on its own. Spell a name exactly as it appears in the transcript; never correct or complete it.
 - List each speaker label at most once.
 - Unknown is fine. When the transcript does not say who a label is, leave it out. Most residents will be unknown. So will many board members.
 
@@ -123,43 +135,130 @@ function normalize(text: string): string {
   return text.toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
 }
 
-/** Lowercased words, with curly apostrophes straightened and a possessive "'s" dropped. */
-function words(text: string): string[] {
+/** Raw lowercased word tokens, apostrophes straightened, nothing dropped. */
+function tokens(text: string): string[] {
   return (
     text
       .toLowerCase()
       .replace(/’/g, "'")
       .match(/[\p{L}\p{N}']+/gu) ?? []
-  )
+  );
+}
+
+/** Lowercased words, with a possessive "'s" dropped and edge apostrophes trimmed. */
+function words(text: string): string[] {
+  return tokens(text)
     .map((w) => w.replace(/'s$/, '').replace(/^'+|'+$/g, ''))
     .filter((w) => w.length > 0);
 }
 
+const WORD_CHAR_RE = /[\p{L}\p{N}'-]/u;
+
 /**
- * Self-identification on the label's own line: the words after the cue, up
- * to the end of that sentence. Empty when the quote has no cue.
+ * Where the quote occurs in the line without starting or ending inside a
+ * word ("im Todd" is not in "Kim Todd"; "the chair" is not in "the
+ * chair-elect").
  */
-function selfIdWords(quote: string): string[] {
-  const cue = SELF_ID_CUE.exec(quote);
-  if (!cue) return [];
-  const after = quote.slice(cue.index + cue[0].length);
-  return words(after.split(SENTENCE_BREAK_RE)[0] ?? '');
+function wordAlignedOccurrences(lineText: string, quote: string): number[] {
+  const found: number[] = [];
+  const first = quote[0] ?? '';
+  const last = quote[quote.length - 1] ?? '';
+  for (let i = lineText.indexOf(quote); i !== -1; i = lineText.indexOf(quote, i + 1)) {
+    const before = lineText[i - 1] ?? '';
+    const after = lineText[i + quote.length] ?? '';
+    const startOk = !WORD_CHAR_RE.test(first) || !WORD_CHAR_RE.test(before);
+    const endOk = !WORD_CHAR_RE.test(last) || !WORD_CHAR_RE.test(after);
+    if (startOk && endOk) found.push(i);
+  }
+  return found;
+}
+
+/** The claimed name and role as comparison words; null when not claimed. */
+interface Claim {
+  name: string[] | null;
+  role: string[] | null;
+}
+
+/** What one evidence entry supports, or that it calls on someone else. */
+interface Support {
+  name: boolean;
+  role: boolean;
+  /** A valid call-on that names someone other than the claim. */
+  conflict: boolean;
+}
+
+const NO_SUPPORT: Support = { name: false, role: false, conflict: false };
+
+function subset(a: readonly string[], b: ReadonlySet<string>): boolean {
+  return a.every((w) => b.has(w));
+}
+
+function sameWords(a: readonly string[], b: readonly string[]): boolean {
+  const setA = new Set(a);
+  const setB = new Set(b);
+  return setA.size === setB.size && [...setA].every((w) => setB.has(w));
 }
 
 /**
- * A call-on on another speaker's line: the label must be the next speaker
- * after that line, within SPEAKER_EVIDENCE_WINDOW lines (only the caller may
- * speak in between), and the quote must be among the line's closing words,
- * ending within CALL_ON_TAIL_CHARS of the end and in its last sentence. Only
- * the quote's last sentence counts. Empty when any of that fails.
+ * Self-identification on the label's own line, by exact coverage. The quote
+ * starts with SELF_ID_CUE ("this is" only at the start of the line). The run
+ * after the cue, up to the first sentence end or the end of the quote, must
+ * hold no possessive and at most one comma, and once "the", "your" and "a"
+ * are set aside it must be exactly the claimed name and/or role: as
+ * "<name>, [the] <role>" around a comma, otherwise with no word left over.
  */
-function callOnWords(
+function selfIdSupport(quote: string, lineText: string, claim: Claim): Support {
+  const cue = SELF_ID_CUE.exec(quote);
+  if (!cue) return NO_SUPPORT;
+  const at = wordAlignedOccurrences(lineText, quote);
+  if (at.length === 0) return NO_SUPPORT;
+  if (cue[0].startsWith('this') && !at.includes(0)) return NO_SUPPORT;
+
+  const rest = quote.slice(cue[0].length);
+  const end = FIRST_SENTENCE_END_RE.exec(rest);
+  const run = end ? rest.slice(0, end.index) : rest;
+  if (tokens(run).some((t) => /(?:'s|s')$/.test(t))) return NO_SUPPORT;
+  const parts = run.split(',');
+  if (parts.length > 2) return NO_SUPPORT;
+  const content = (text: string): string[] => words(text).filter((w) => !RUN_IGNORED.has(w));
+
+  if (parts.length === 2) {
+    const ok =
+      claim.name !== null &&
+      claim.role !== null &&
+      sameWords(content(parts[0] ?? ''), claim.name) &&
+      sameWords(content(parts[1] ?? ''), claim.role);
+    return ok ? { name: true, role: true, conflict: false } : NO_SUPPORT;
+  }
+  const runWords = content(run);
+  const inRun = new Set(runWords);
+  const name = claim.name !== null && subset(claim.name, inRun);
+  const role = claim.role !== null && subset(claim.role, inRun);
+  const covered = new Set([
+    ...(name ? (claim.name ?? []) : []),
+    ...(role ? (claim.role ?? []) : []),
+  ]);
+  if ((!name && !role) || !subset(runWords, covered)) return NO_SUPPORT;
+  return { name, role, conflict: false };
+}
+
+/**
+ * A call-on on another speaker's line. The label must be the next speaker
+ * after the line, within SPEAKER_EVIDENCE_WINDOW lines (only the caller may
+ * speak in between), and the quote must lie in the line's last sentence.
+ * Only the words after that sentence's last comma count, at most
+ * CALL_ON_MAX_WORDS of them, and neither they nor the clause before them may
+ * thank or refer to someone (CALL_ON_REJECT). A call-on that passes but
+ * names neither the claimed name nor role is a conflict.
+ */
+function callOnSupport(
   quote: string,
-  idx: number,
   lineText: string,
+  idx: number,
   label: string,
   utterances: Utterance[],
-): string[] {
+  claim: Claim,
+): Support {
   const caller = utterances[idx]?.speaker;
   let answered = false;
   for (let j = idx + 1; j <= idx + SPEAKER_EVIDENCE_WINDOW; j += 1) {
@@ -170,59 +269,68 @@ function callOnWords(
     }
     if (speaker !== caller) break;
   }
-  if (!answered) return [];
-  const remainder = lineText.slice(lineText.lastIndexOf(quote) + quote.length);
-  if (remainder.length > CALL_ON_TAIL_CHARS || SENTENCE_BREAK_RE.test(remainder)) return [];
-  return words(quote.split(SENTENCE_BREAK_RE).at(-1) ?? '');
+  if (!answered) return NO_SUPPORT;
+
+  let finalStart = 0;
+  for (const m of lineText.matchAll(SENTENCE_BREAK_RE)) finalStart = m.index + m[0].length;
+  const finalSentence = lineText.slice(finalStart);
+  if (!wordAlignedOccurrences(lineText, quote).some((i) => i >= finalStart)) return NO_SUPPORT;
+
+  const clauses = finalSentence.split(',');
+  const tail = clauses[clauses.length - 1] ?? '';
+  const before = clauses.length > 1 ? (clauses[clauses.length - 2] ?? '') : '';
+  if (CALL_ON_REJECT.test(tail) || CALL_ON_REJECT.test(before)) return NO_SUPPORT;
+  const tailWords = words(tail);
+  if (tailWords.length === 0 || tailWords.length > CALL_ON_MAX_WORDS) return NO_SUPPORT;
+
+  const inTail = new Set(tailWords);
+  const name = claim.name !== null && subset(claim.name, inTail);
+  const role = claim.role !== null && subset(claim.role, inTail);
+  if (name || role) return { name, role, conflict: false };
+  const claimed = [...(claim.name ?? []), ...(claim.role ?? [])];
+  const overlaps = tailWords.some((w) => !RUN_IGNORED.has(w) && claimed.includes(w));
+  return { name: false, role: false, conflict: !overlaps };
 }
 
-/**
- * The words a piece of evidence can verify, or none if it fails: the token
- * must exist, the quote (case-insensitive, whitespace collapsed) must be in
- * that line, and the quote must be a self-identification on the label's own
- * line or a call-on on another speaker's line just before the label speaks.
- */
-function evidenceWords(
+/** What one evidence entry supports. Its token must exist and its quote be in that line. */
+function evidenceSupport(
   evidence: { token: string; quote: string },
   label: string,
   utterances: Utterance[],
-): string[] {
+  claim: Claim,
+): Support {
   const idx = parseTTokenIndex(evidence.token);
-  if (idx === null) return [];
+  if (idx === null) return NO_SUPPORT;
   const line = utterances[idx];
-  if (!line) return [];
+  if (!line) return NO_SUPPORT;
   const quote = normalize(evidence.quote);
   const lineText = normalize(line.text);
-  if (quote.length === 0 || !lineText.includes(quote)) return [];
+  if (quote.length === 0 || !lineText.includes(quote)) return NO_SUPPORT;
   return line.speaker === label
-    ? selfIdWords(quote)
-    : callOnWords(quote, idx, lineText, label, utterances);
+    ? selfIdSupport(quote, lineText, claim)
+    : callOnSupport(quote, lineText, idx, label, utterances, claim);
 }
 
-/** The value, whitespace-collapsed, if every counted word is in the quotes; else null. */
-function verifiedValue(
-  value: string | null,
-  quoteWords: ReadonlySet<string>,
-  stopwords: ReadonlySet<string>,
-): string | null {
+/** The value, whitespace-collapsed, if it is safe to render and has a counted word; else null. */
+function cleanValue(value: string | null, stopwords: ReadonlySet<string>): string | null {
   if (value === null) return null;
   const collapsed = value.replace(/\s+/g, ' ').trim();
   if (!IDENTITY_CHARS_RE.test(collapsed)) return null;
-  const counted = words(collapsed).filter((w) => !stopwords.has(w));
-  if (counted.length === 0) return null;
-  return counted.every((w) => quoteWords.has(w)) ? collapsed : null;
+  return words(collapsed).some((w) => !stopwords.has(w)) ? collapsed : null;
 }
 
 /**
  * Keeps only identities whose evidence checks out against the transcript:
  * - the label speaks in the utterances, and appears once in the output;
  * - an evidence entry counts only if its token exists, its quote
- *   (case-insensitive, whitespace collapsed) is in that line, and it is
- *   either a self-identification (SELF_ID_CUE) on the label's own line or a
- *   call-on closing another speaker's line just before the label speaks
- *   (evidenceWords);
- * - a name is kept only if each of its words is in a valid quote; a role
- *   likewise, ignoring "the", "of" and "a";
+ *   (case-insensitive, whitespace collapsed) is in that line, and it is a
+ *   self-identification on the label's own line (selfIdSupport) or a
+ *   call-on on another speaker's line just before the label speaks
+ *   (callOnSupport);
+ * - a name is kept only if ONE entry supports all of it, and a role
+ *   likewise; words are never pooled across entries;
+ * - a label with a call-on naming someone else is dropped, since a merged
+ *   diarization label is ambiguous;
  * - a label left with neither role nor name is omitted.
  */
 export function verifySpeakerMap(raw: SpeakerMapOutput, utterances: Utterance[]): SpeakerMap {
@@ -235,12 +343,17 @@ export function verifySpeakerMap(raw: SpeakerMapOutput, utterances: Utterance[])
   const map: SpeakerMap = {};
   for (const entry of raw.speakers) {
     if (!speakers.has(entry.label) || counts.get(entry.label) !== 1) continue;
-    const quoteWords = new Set(
-      entry.evidence.flatMap((e) => evidenceWords(e, entry.label, utterances)),
-    );
+    const name = cleanValue(entry.name, new Set());
+    const role = cleanValue(entry.role, ROLE_STOPWORDS);
+    const claim: Claim = {
+      name: name === null ? null : words(name),
+      role: role === null ? null : words(role).filter((w) => !RUN_IGNORED.has(w)),
+    };
+    const supports = entry.evidence.map((e) => evidenceSupport(e, entry.label, utterances, claim));
+    if (supports.some((s) => s.conflict)) continue;
     const identity: SpeakerIdentity = {
-      role: verifiedValue(entry.role, quoteWords, ROLE_STOPWORDS),
-      name: verifiedValue(entry.name, quoteWords, new Set()),
+      role: supports.some((s) => s.role) ? role : null,
+      name: supports.some((s) => s.name) ? name : null,
     };
     if (identity.role !== null || identity.name !== null) {
       map[entry.label] = identity;

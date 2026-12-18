@@ -1,3 +1,7 @@
+// Imported by Node and, through transcript/spans.ts, by Deno (by relative
+// path); keep relative imports on `.ts` extensions.
+import { EXECUTIVE_SESSION_PLACEHOLDER } from './executive-session.ts';
+
 /**
  * T-token synthetic timestamp scheme (ADR 0016). The LLM never sees real
  * timestamps; it only sees `[T0]`, `[T1]`, ... tokens injected ahead of every
@@ -43,8 +47,8 @@ export interface SpeakerIdentity {
 
 /**
  * Verified identities keyed by speaker letter. Defined here, not in
- * speaker-map.ts, so this module keeps no imports: Deno loads it by relative
- * path (transcript/spans.ts), and speaker-map.ts depends on zod.
+ * speaker-map.ts, because Deno can load this module by relative path
+ * (transcript/spans.ts) and speaker-map.ts depends on zod.
  */
 export type SpeakerMap = Record<string, SpeakerIdentity>;
 
@@ -59,7 +63,8 @@ export function speakerIdentityText(identity: SpeakerIdentity | undefined): stri
  * Inject `[T0]`, `[T1]`, ... ahead of each utterance text. The speaker label
  * (when present) is included so the LLM can identify public-comment vs
  * board-member voices for marker classification. With a speaker map, a
- * verified identity follows the letter: `[T12] A (Town Manager, Todd): text`.
+ * verified identity follows the letter: `[T12] A (Town Manager, Todd): text`,
+ * except on a redacted executive-session line.
  */
 export function buildTTokenInput(utterances: Utterance[], speakerMap?: SpeakerMap): TTokenInput {
   const parts: string[] = [];
@@ -70,8 +75,11 @@ export function buildTTokenInput(utterances: Utterance[], speakerMap?: SpeakerMa
     lookup.push(u.start);
     let speaker = '';
     if (u.speaker) {
+      // Who spoke in executive session is not part of the public record.
       const identity =
-        speakerMap && Object.hasOwn(speakerMap, u.speaker)
+        speakerMap &&
+        Object.hasOwn(speakerMap, u.speaker) &&
+        u.text !== EXECUTIVE_SESSION_PLACEHOLDER
           ? speakerIdentityText(speakerMap[u.speaker])
           : null;
       speaker = identity ? `${u.speaker} (${identity}): ` : `${u.speaker}: `;

@@ -1,4 +1,6 @@
-import type { Utterance } from './t-tokens.js';
+// Imported by t-tokens.ts, which Deno can load by relative path; keep
+// relative imports on `.ts` extensions.
+import type { Utterance } from './t-tokens.ts';
 
 export const EXECUTIVE_SESSION_PLACEHOLDER = '(executive session: not recorded here)';
 
