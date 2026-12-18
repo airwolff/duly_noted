@@ -18,7 +18,13 @@ import type { CallStructured } from './anthropic.js';
 import { failRun, type FailOutcome } from './fail.js';
 import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
 import { loadBoardAndTownNames } from './meeting-metadata.js';
-import { describeLlmError, logQualityRetry, problemLines, retryTriggers } from './quality-retry.js';
+import {
+  describeLlmError,
+  logQualityFlags,
+  logQualityRetry,
+  problemLines,
+  retryTriggers,
+} from './quality-retry.js';
 
 /**
  * Slice 4 summarization orchestrator. Picks up a meeting parked at
@@ -235,6 +241,18 @@ export async function runSummarizationOnce(deps: SummarizeDeps): Promise<Summari
       `summary meeting_id=${meeting.id}`,
       grounding,
     );
+    // Without grounding there is no full source to check against, so no line.
+    if (grounding) {
+      logQualityFlags({
+        meetingId: meeting.id,
+        stage: 'summary',
+        flags: checkSummary({
+          summary,
+          sourceText: grounding.sourceText,
+          metadata: grounding.metadata,
+        }),
+      });
+    }
 
     const { error: completeErr } = await deps.supabase.rpc('complete_summarization', {
       p_meeting_id: meeting.id,

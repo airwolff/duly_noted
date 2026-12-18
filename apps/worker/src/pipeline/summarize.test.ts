@@ -562,3 +562,46 @@ describe('summarizeSegments: quality retry gate', () => {
     }
   });
 });
+
+describe('runSummarizationOnce: quality-flags log', () => {
+  const QUALITY_FLAGS_LINE = /^quality-flags meeting_id=\S+ stage=summary high=\d+ warn=\d+$/;
+
+  it('logs counts only for the final summary flags', async () => {
+    const { client } = makeStubClient({
+      claimRow: baseClaim,
+      boardLookup: baseBoard,
+      segments: baseSegments,
+    });
+    // Both attempts are dirty, so the kept summary still has its flags.
+    const callStructured: CallStructured = vi.fn().mockResolvedValue({ summary: DIRTY_SUMMARY });
+    const logs = captureLogs();
+
+    const outcome = await runSummarizationOnce({ supabase: client, callStructured });
+    logs.restore();
+
+    expect(outcome.kind).toBe('summarized');
+    const lines = logs.lines().filter((l) => l.startsWith('quality-flags'));
+    expect(lines).toEqual(['quality-flags meeting_id=meeting-1 stage=summary high=2 warn=0']);
+    expect(lines[0]).toMatch(QUALITY_FLAGS_LINE);
+    for (const text of ['Zebulon', 'Pike', 'presented the report', 'transcript']) {
+      expect(lines[0]).not.toContain(text);
+    }
+  });
+
+  it('logs no quality-flags line when grounding is skipped', async () => {
+    const { client } = makeStubClient({
+      claimRow: baseClaim,
+      boardLookup: baseBoard,
+      segments: baseSegments.map((s, i) => (i === 1 ? { ...s, transcript_text: null } : s)),
+    });
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ summary: DIRTY_SUMMARY });
+    const logs = captureLogs();
+
+    await runSummarizationOnce({ supabase: client, callStructured });
+    logs.restore();
+
+    expect(logs.lines().some((l) => l.startsWith('quality-flags'))).toBe(false);
+  });
+});

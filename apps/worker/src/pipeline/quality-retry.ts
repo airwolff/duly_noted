@@ -50,3 +50,25 @@ export function logQualityRetry(args: {
   if (args.error === undefined) console.log(line);
   else console.warn(`${line} error=${args.error}`);
 }
+
+/**
+ * One count-only line per stage with the final quality flags, so production
+ * keeps a record of them. Never logs a flag's detail or term: details quote
+ * names, numbers and phrases from the output, which can quote the transcript.
+ */
+export function logQualityFlags(args: {
+  meetingId: string;
+  stage: 'segments' | 'summary';
+  flags: QualityFlag[];
+  executiveSessionUnclosed?: boolean;
+}): void {
+  const high = args.flags.filter((f) => f.severity === 'high').length;
+  const warn = args.flags.length - high;
+  const unclosed =
+    args.executiveSessionUnclosed === undefined
+      ? ''
+      : ` exec_unclosed=${args.executiveSessionUnclosed}`;
+  console.log(
+    `quality-flags meeting_id=${args.meetingId} stage=${args.stage} high=${high} warn=${warn}${unclosed}`,
+  );
+}

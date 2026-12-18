@@ -1444,6 +1444,32 @@ describe('segmentTranscript: quality retry gate', () => {
     expect(completedSegments(rpcCalls)[0]!.title).toBe(DIRTY.title);
   });
 
+  it('logs a count-only quality-flags line from runSegmentationOnce', async () => {
+    const { client } = makeStubClient({
+      claimRow: { id: 'meeting-q', transcript_url: 'm/q.json', duration_seconds: 600 },
+      transcriptJson: ROAD_JSON,
+    });
+    // The retry is just as dirty, so the original and its flags are kept.
+    const callStructured = oneChapter(DIRTY, DIRTY);
+    const logs = captureLogs();
+
+    const outcome = await runSegmentationOnce({ supabase: client, callStructured });
+    logs.restore();
+
+    expect(outcome.kind).toBe('segmented');
+    const lines = logs.lines().filter((l) => l.startsWith('quality-flags'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(
+      /^quality-flags meeting_id=meeting-q stage=segments high=\d+ warn=\d+ exec_unclosed=(?:true|false)$/,
+    );
+    expect(lines[0]).toBe(
+      'quality-flags meeting_id=meeting-q stage=segments high=2 warn=0 exec_unclosed=false',
+    );
+    for (const text of [DIRTY.title, DIRTY.description, 'Zebulon', 'Pike', 'road budget']) {
+      expect(lines[0]).not.toContain(text);
+    }
+  });
+
   it('grounds names in the meeting metadata that runSegmentationOnce loads', async () => {
     const { client, rpcCalls } = makeStubClient({
       claimRow: { id: 'meeting-q', transcript_url: 'm/q.json', duration_seconds: 600 },

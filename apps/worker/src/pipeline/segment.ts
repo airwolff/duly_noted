@@ -35,7 +35,13 @@ import { failRun, type FailOutcome } from './fail.js';
 import { downloadTranscript } from './transcript.js';
 import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
 import { loadQualityMetadata } from './meeting-metadata.js';
-import { describeLlmError, logQualityRetry, problemLines, retryTriggers } from './quality-retry.js';
+import {
+  describeLlmError,
+  logQualityFlags,
+  logQualityRetry,
+  problemLines,
+  retryTriggers,
+} from './quality-retry.js';
 
 // Output caps per call. Adaptive thinking (anthropic.ts) shares each cap
 // with the answer, so they leave room for it: the answers themselves are a
@@ -721,12 +727,19 @@ export async function runSegmentationOnce(deps: SegmentDeps): Promise<SegmentOut
   try {
     const metadata = await loadQualityMetadata(deps.supabase, meeting.id);
     const utterances = await downloadTranscript(deps.supabase, meeting.transcript_url);
-    const { segments } = await segmentTranscript(
-      deps.callStructured,
-      meeting.id,
-      utterances,
-      metadata,
-    );
+    const result = await segmentTranscript(deps.callStructured, meeting.id, utterances, metadata);
+    const { segments } = result;
+    logQualityFlags({
+      meetingId: meeting.id,
+      stage: 'segments',
+      flags: checkSegments({
+        utterances: result.utterances,
+        segments,
+        metadata,
+        executiveSessionUnclosed: result.executiveSessionUnclosed,
+      }),
+      executiveSessionUnclosed: result.executiveSessionUnclosed,
+    });
 
     const { error: completeErr } = await deps.supabase.rpc('complete_segmentation', {
       p_meeting_id: meeting.id,
