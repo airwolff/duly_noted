@@ -33,6 +33,8 @@ Follow these rules when placing markers:
 - Keep routine business together: routine items (minutes, warrants) are one AGENDA_ITEM chapter including their vote. Mark a separate VOTE chapter only when the item had substantive discussion before the motion.
 - Adjournment and entering or leaving executive session are always PROCEDURE, even when they are made by motion and vote.
 - Each token marks a whole utterance, and chairs often announce a result and move on in one breath. So when one utterance holds a vote result and then introduces the next item, the next chapter starts at the following utterance. The result stays with the vote it belongs to.
+- A VOTE chapter ends with its announced result. Discussion that continues after the result is announced belongs to a new chapter, not the VOTE chapter.
+- Each item the chair or a report-giver announces opens a new chapter, even in the middle of a manager's report.
 - Inside a long item, or in a workshop with no formal item calls, mark a DISCUSSION at each clear topic shift. As a soft guide, no chapter should run longer than about 20 minutes (roughly 3,000 words of speech) unless it is a single uninterrupted presentation.
 - Do not split quick housekeeping into many tiny chapters, and do not mark routine continuation of an existing chapter as a new chapter.
 - Each start token opens one chapter: never return two markers with the same start token. If a point could take two types, choose the type that best describes the chapter that follows it.
@@ -69,12 +71,12 @@ Stay grounded in the text:
 - Do not infer outcomes. Report that a motion passed or failed only if the result is spoken in the chapter text or the context lines. Say "unanimously" or give a vote count only if one is spoken. One member's suggestion is not the board's agreement.
 - Keep hedges and conditions such as "considering", "if", "or". A board that is considering a purchase has not approved it.
 - Do not supply a month or year that is not said. If a speaker says "the 4th", write "the 4th".
-- Copy dollar amounts and other figures as spoken, and keep straight which figure replaced which.
+- Copy dollar amounts and other figures exactly as they appear in the text, and keep straight which figure replaced which. Never add digits to a figure or rebuild a garbled one. Do not call a figure "as spoken" unless it appears exactly that way in the text. If a figure looks garbled, describe the change without the number, for example "the article was amended upward".
 - Never name a subject that is not in the text. If the chapter and its context lines do not say what a motion or discussion is about, say that plainly rather than guessing.
-- The transcript comes from automatic speech recognition and contains misheard words. Never replace a word that looks misheard with the word you think was meant, and never turn a garbled name into a different real-sounding name, committee or place. When a name or term looks garbled, describe it generically ("an advisory committee", "a resident") instead of guessing what it was.
+- The transcript comes from automatic speech recognition and contains misheard words. Never replace a word that looks misheard with the word you think was meant, and never turn a garbled name into a different real-sounding name, committee or place. When a name or term looks garbled, describe it generically ("an advisory committee", "a resident") instead of guessing what it was. Describe a garbled item in general terms rather than leaving it out. Do not introduce an acronym or an expanded name that the transcript does not contain.
 
 Return:
 - title: a concise headline (aim for under ${TITLE_TARGET_MAX_LEN} characters) capturing what this chapter is about. Style guide: agenda-item and discussion titles name the topic; public-comment titles name the speaker only if the speaker's name is spoken, and otherwise name the topic; procedure titles describe the procedural action. A VOTE title names the motion as it is stated in the chapter or the context before it ("Vote: accept paving bid"), and may add the result if it is spoken.
-- description: 1–2 sentences (under ${DESCRIPTION_TARGET_MAX_WORDS} words) summarizing what was said in the chapter and what was decided, if anything. Be specific. Do not editorialize. Quote directly when material is contested or unclear.
+- description: 1–2 sentences (under ${DESCRIPTION_TARGET_MAX_WORDS} words) summarizing what was said in the chapter and what was decided, if anything. If the chapter covers more than one item or topic, the description names each one. Be specific. Do not editorialize. Quote directly when material is contested or unclear.
 
 Both fields are required and must be non-empty.`;

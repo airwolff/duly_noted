@@ -62,6 +62,17 @@ describe('SUMMARIZATION_SYSTEM_PROMPT', () => {
     expect(SUMMARIZATION_SYSTEM_PROMPT).toContain('describe it generically');
   });
 
+  it.each([
+    'Never add digits to a figure or rebuild a garbled one.',
+    'Copy dollar amounts and other figures exactly as they appear',
+    'Do not call a figure "as spoken" unless it appears exactly that way',
+    'describe the change without the number',
+    'Describe a garbled item in general terms rather than leaving it out.',
+    'Do not introduce an acronym or an expanded name that the transcript does not contain.',
+  ])('contains the rule %j', (phrase) => {
+    expect(SUMMARIZATION_SYSTEM_PROMPT).toContain(phrase);
+  });
+
   it('asks in words, a unit the model can approximate, not characters', () => {
     // A character target is not an instruction a model can follow: asking for
     // 1200-1800 chars produced 2646. Words track much better.

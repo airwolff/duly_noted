@@ -8,6 +8,8 @@ describe('STEP_1_SYSTEM_PROMPT', () => {
     'Adjournment and entering or leaving executive session are always PROCEDURE',
     'mark a DISCUSSION at each clear topic shift',
     'about 20 minutes',
+    "Each item the chair or a report-giver announces opens a new chapter, even in the middle of a manager's report.",
+    'Discussion that continues after the result is announced belongs to a new chapter, not the VOTE chapter.',
   ])('contains the rule %j', (phrase) => {
     expect(STEP_1_SYSTEM_PROMPT).toContain(phrase);
   });
@@ -34,8 +36,20 @@ describe('STEP_3_SYSTEM_PROMPT', () => {
     'The transcript comes from automatic speech recognition and contains misheard words.',
     'Never replace a word that looks misheard with the word you think was meant',
     'describe it generically',
+    'Never add digits to a figure or rebuild a garbled one.',
+    'Copy dollar amounts and other figures exactly as they appear in the text',
+    'Do not call a figure "as spoken" unless it appears exactly that way',
+    'describe the change without the number',
+    'Describe a garbled item in general terms rather than leaving it out.',
+    'Do not introduce an acronym or an expanded name that the transcript does not contain.',
+    'If the chapter covers more than one item or topic, the description names each one.',
   ])('contains the rule %j', (phrase) => {
     expect(STEP_3_SYSTEM_PROMPT).toContain(phrase);
+  });
+
+  it('has one figures rule, not two', () => {
+    expect(STEP_3_SYSTEM_PROMPT.match(/Copy dollar amounts/g)).toHaveLength(1);
+    expect(STEP_3_SYSTEM_PROMPT).not.toContain('figures as spoken');
   });
 
   it('no longer carries the invented-name example', () => {
