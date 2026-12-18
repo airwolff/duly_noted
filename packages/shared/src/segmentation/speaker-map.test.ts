@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CALL_ON_MAX_WORDS,
+  CALL_ON_CUE,
+  CALL_ON_FILLERS,
   CALL_ON_REJECT,
   SELF_ID_CUE,
   SPEAKER_MAP_SYSTEM_PROMPT,
@@ -77,12 +78,12 @@ describe('verifySpeakerMap: keeps entries with verified evidence', () => {
   });
 
   it('matches quotes case-insensitively with whitespace collapsed', () => {
-    const entry = claim('B', 'Marigold Pettibone', 'Chair', [
+    const entry = claim('B', 'Marigold Pettibone', 'Chair of the Board', [
       1,
-      "i'm   MARIGOLD pettibone,\nchair",
+      "i'm   MARIGOLD pettibone,\nchair OF the board",
     ]);
     expect(verifySpeakerMap(out(entry), MEETING)).toEqual({
-      B: { role: 'Chair', name: 'Marigold Pettibone' },
+      B: { role: 'Chair of the Board', name: 'Marigold Pettibone' },
     });
   });
 
@@ -151,7 +152,8 @@ describe('verifySpeakerMap: drops anything that fails a check', () => {
     expect(verifySpeakerMap(out(claim('A', 'Ferris', null, [5, 'Ferris?'])), MEETING)).toEqual({});
   });
 
-  it('drops a name no single entry fully supports, keeping a verified role', () => {
+  it('drops a label whose call-on gives a different exact name than the claim', () => {
+    // "Todd?" gives exactly {todd}, not the claimed "Todd Barnaby".
     const entry = claim(
       'A',
       'Todd Barnaby',
@@ -159,9 +161,7 @@ describe('verifySpeakerMap: drops anything that fails a check', () => {
       [3, 'Todd?'],
       [7, "town manager's report"],
     );
-    expect(verifySpeakerMap(out(entry), MEETING)).toEqual({
-      A: { role: 'Town Manager', name: null },
-    });
+    expect(verifySpeakerMap(out(entry), MEETING)).toEqual({});
   });
 
   it('drops a label that never speaks', () => {
@@ -338,6 +338,47 @@ describe('verifySpeakerMap: self-identification', () => {
       [['A', "I'm Todd, the town manager, and the clerk."]],
       claim('A', 'Todd', 'Town Manager', [0, "I'm Todd, the town manager, and the clerk"]),
     ],
+    [
+      '"I am the treasurer" cut from "…for the library trustees."',
+      [['D', 'I am the treasurer for the library trustees.']],
+      claim('D', null, 'Treasurer', [0, 'I am the treasurer']),
+    ],
+    [
+      '"I\'m chair" cut from "…of the planning board, and I support this."',
+      [['D', "I'm chair of the planning board, and I support this."]],
+      claim('D', null, 'Chair', [0, "I'm chair"]),
+    ],
+    [
+      '"I am Todd" cut from "I am Todd Ferris\'s neighbor."',
+      [['A', "I am Todd Ferris's neighbor."]],
+      claim('A', 'Todd', null, [0, 'I am Todd']),
+    ],
+    [
+      '"Honestly, I\'m frank about this." as Frank',
+      [['A', "Honestly, I'm frank about this."]],
+      claim('A', 'Frank', null, [0, "I'm frank"]),
+    ],
+    [
+      '"If I\'m the town manager, I\'d fix the road."',
+      [['D', "If I'm the town manager, I'd fix the road."]],
+      claim('D', null, 'Town Manager', [0, "I'm the town manager"]),
+    ],
+    [
+      '"This is Ferris Pike, our new finance director." on the chair\'s line',
+      [
+        ['B', 'This is Ferris Pike, our new finance director.'],
+        ['C', 'Hello.'],
+      ],
+      claim('B', 'Ferris Pike', null, [0, 'This is Ferris Pike']),
+    ],
+    [
+      '"This is <name>, <role>" even when both are claimed',
+      [
+        ['B', 'This is Ferris Pike, finance director.'],
+        ['C', 'Hello.'],
+      ],
+      claim('B', 'Ferris Pike', 'Finance Director', [0, 'This is Ferris Pike, finance director.']),
+    ],
   ])('rejects %s', (_case, rows, entry) => {
     expect(check(rows, entry)).toEqual({});
   });
@@ -373,13 +414,45 @@ describe('verifySpeakerMap: self-identification', () => {
       claim('A', 'Todd', null, [0, 'I’m Todd']),
       { A: { role: null, name: 'Todd' } },
     ],
+    [
+      '"I\'m Todd, and I have three items." as name',
+      [['A', "I'm Todd, and I have three items."]],
+      claim('A', 'Todd', null, [0, "I'm Todd"]),
+      { A: { role: null, name: 'Todd' } },
+    ],
+    [
+      '"Hi. I\'m Todd, the town manager." after a sentence break',
+      [['A', "Hi. I'm Todd, the town manager."]],
+      claim('A', 'Todd', 'Town Manager', [0, "I'm Todd, the town manager."]),
+      { A: { role: 'Town Manager', name: 'Todd' } },
+    ],
+    [
+      '"I\'m a resident."',
+      [['D', "I'm a resident."]],
+      claim('D', null, 'Resident', [0, "I'm a resident"]),
+      { D: { role: 'Resident', name: null } },
+    ],
+    [
+      "a chair's own introduction followed by a call-on someone else answers",
+      [
+        ['B', "I'm Marigold Pettibone, chair of the board."],
+        ['B', 'Next, board member Ferris?'],
+        ['B', 'Go ahead.'],
+        ['C', 'Thank you.'],
+      ],
+      claim('B', 'Marigold Pettibone', 'Chair of the Board', [
+        0,
+        "I'm Marigold Pettibone, chair of the board",
+      ]),
+      { B: { role: 'Chair of the Board', name: 'Marigold Pettibone' } },
+    ],
   ])('keeps %s', (_case, rows, entry, expected) => {
     expect(check(rows, entry)).toEqual(expected);
   });
 });
 
 describe('verifySpeakerMap: call-on', () => {
-  it('exports the thanks-or-reference cue and the word cap', () => {
+  it('exports the reject cue, the call-on cue and the fillers', () => {
     for (const text of [
       'thank you',
       'thanks',
@@ -394,7 +467,37 @@ describe('verifySpeakerMap: call-on', () => {
       expect(CALL_ON_REJECT.test(text)).toBe(true);
     }
     expect(CALL_ON_REJECT.test('Next item, Todd?')).toBe(false);
-    expect(CALL_ON_MAX_WORDS).toBe(6);
+    for (const text of [
+      'next',
+      'go ahead',
+      'you have the floor',
+      'I recognize',
+      "you're up",
+      'over to you',
+      'your report',
+      "the manager's report",
+    ]) {
+      expect(CALL_ON_CUE.test(text)).toBe(true);
+    }
+    expect(CALL_ON_CUE.test('Good point, Todd.')).toBe(false);
+    expect([...CALL_ON_FILLERS].sort()).toEqual(
+      [
+        'next',
+        'is',
+        'item',
+        'up',
+        'the',
+        'our',
+        'your',
+        'mr',
+        'mrs',
+        'ms',
+        'dr',
+        'madam',
+        'please',
+        'report',
+      ].sort(),
+    );
   });
 
   it.each<[string, [string, string][], Entry]>([
@@ -456,7 +559,7 @@ describe('verifySpeakerMap: call-on', () => {
       claim('A', 'Todd', null, [0, 'Todd']),
     ],
     [
-      'closing words longer than six words',
+      'closing words with extra words',
       [
         [
           'B',
@@ -474,6 +577,185 @@ describe('verifySpeakerMap: call-on', () => {
         ['A', 'I am back now.'],
       ],
       claim('A', 'Todd', null, [0, 'Todd?']),
+    ],
+    [
+      '"Thank you. Mr. Pike."',
+      [
+        ['C', 'That is all.'],
+        ['B', 'Thank you. Mr. Pike.'],
+        ['D', 'About the culvert.'],
+      ],
+      claim('D', 'Mr. Pike', null, [1, 'Mr. Pike']),
+    ],
+    [
+      '"Thanks. Todd."',
+      [
+        ['A', 'That is all.'],
+        ['B', 'Thanks. Todd.'],
+        ['D', 'About the culvert.'],
+      ],
+      claim('D', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      '"Great, appreciate it, Mr. Pike."',
+      [
+        ['C', 'Done.'],
+        ['B', 'Great, appreciate it, Mr. Pike.'],
+        ['D', 'Hi.'],
+      ],
+      claim('D', 'Mr. Pike', null, [1, 'Mr. Pike']),
+    ],
+    [
+      '"Appreciate it, Todd."',
+      [
+        ['A', 'Done.'],
+        ['B', 'Appreciate it, Todd.'],
+        ['D', 'Hi.'],
+      ],
+      claim('D', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      '"Good point, Todd."',
+      [
+        ['A', 'We should wait.'],
+        ['B', 'Good point, Todd.'],
+        ['D', 'I disagree.'],
+      ],
+      claim('D', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      '"Okay, very good, Todd."',
+      [
+        ['A', 'Done.'],
+        ['B', 'Okay, very good, Todd.'],
+        ['D', 'Next.'],
+      ],
+      claim('D', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      '"Welcome back, Todd."',
+      [
+        ['A', 'Sorry I am late.'],
+        ['B', 'Welcome back, Todd.'],
+        ['D', 'Next.'],
+      ],
+      claim('D', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      '"Thanks, great job, Todd."',
+      [
+        ['A', 'Done.'],
+        ['B', 'Thanks, great job, Todd.'],
+        ['D', 'Next.'],
+      ],
+      claim('D', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      '"Thank you so much, that was helpful, Mr. Pike."',
+      [
+        ['C', 'Done.'],
+        ['B', 'Thank you so much, that was helpful, Mr. Pike.'],
+        ['D', 'Hi.'],
+      ],
+      claim('D', 'Mr. Pike', null, [1, 'Mr. Pike']),
+    ],
+    [
+      '"As the town manager noted."',
+      [
+        ['C', 'As the town manager noted.'],
+        ['A', 'Yes.'],
+      ],
+      claim('A', null, 'Town Manager', [0, 'the town manager']),
+    ],
+    [
+      '"I second Todd\'s motion."',
+      [
+        ['C', "I second Todd's motion."],
+        ['B', 'All in favor?'],
+        ['D', 'Aye.'],
+      ],
+      claim('D', 'Todd', null, [0, "Todd's motion"]),
+    ],
+    [
+      '"Motion by Todd, second by Ferris."',
+      [
+        ['B', 'Motion by Todd, second by Ferris.'],
+        ['B', 'All in favor?'],
+        ['D', 'Aye.'],
+      ],
+      claim('D', 'Ferris', null, [0, 'second by Ferris']),
+    ],
+    [
+      '"Todd\'s right."',
+      [
+        ['C', "Todd's right."],
+        ['D', 'I agree.'],
+      ],
+      claim('D', 'Todd', null, [0, "Todd's right"]),
+    ],
+    [
+      '"Back to Todd\'s question."',
+      [
+        ['B', "Back to Todd's question."],
+        ['D', 'Sure.'],
+      ],
+      claim('D', 'Todd', null, [0, "Todd's question"]),
+    ],
+    [
+      '"Any comments, Todd or Ferris?" as "Todd Ferris"',
+      [
+        ['B', 'Any comments, Todd or Ferris?'],
+        ['A', 'No.'],
+      ],
+      claim('A', 'Todd Ferris', null, [0, 'Todd or Ferris?']),
+    ],
+    [
+      '"Questions from Todd Pike or Ferris?" as "Ferris Pike"',
+      [
+        ['B', 'Questions from Todd Pike or Ferris?'],
+        ['A', 'No.'],
+      ],
+      claim('A', 'Ferris Pike', null, [0, 'Todd Pike or Ferris?']),
+    ],
+    [
+      '"Next, the assistant town manager." as Town Manager',
+      [
+        ['B', 'Next, the assistant town manager.'],
+        ['A', 'Thanks.'],
+      ],
+      claim('A', null, 'Town Manager', [0, 'the assistant town manager']),
+    ],
+    [
+      '"Over to you, vice chair." as Chair',
+      [
+        ['B', 'Over to you, vice chair.'],
+        ['A', 'Thanks.'],
+      ],
+      claim('A', null, 'Chair', [0, 'vice chair']),
+    ],
+    [
+      '"Next, the planning board chair." as Chair',
+      [
+        ['B', 'Next, the planning board chair.'],
+        ['A', 'Thanks.'],
+      ],
+      claim('A', null, 'Chair', [0, 'the planning board chair']),
+    ],
+    [
+      'Tom from "good job tom next item todd"',
+      [
+        ['B', 'good job tom next item todd'],
+        ['A', 'Sure.'],
+      ],
+      claim('A', 'Tom', null, [0, 'tom']),
+    ],
+    [
+      'Todd from "good job tom next item todd"',
+      [
+        ['B', 'good job tom next item todd'],
+        ['A', 'Sure.'],
+      ],
+      claim('A', 'Todd', null, [0, 'next item todd']),
     ],
   ])('rejects %s', (_case, rows, entry) => {
     expect(check(rows, entry)).toEqual({});
@@ -534,6 +816,25 @@ describe('verifySpeakerMap: call-on', () => {
       claim('A', 'Todd', null, [0, 'Next item Todd?']),
       { A: { role: null, name: 'Todd' } },
     ],
+    [
+      '"Thank you. Next, Mr. Pike?" then D',
+      [
+        ['C', 'Done.'],
+        ['B', 'Thank you. Next, Mr. Pike?'],
+        ['D', 'Hi.'],
+      ],
+      claim('D', 'Mr. Pike', null, [1, 'Mr. Pike?']),
+      { D: { role: null, name: 'Mr. Pike' } },
+    ],
+    [
+      '"Next, the assistant town manager." as Assistant Town Manager',
+      [
+        ['B', 'Next, the assistant town manager.'],
+        ['A', 'Thanks.'],
+      ],
+      claim('A', null, 'Assistant Town Manager', [0, 'the assistant town manager']),
+      { A: { role: 'Assistant Town Manager', name: null } },
+    ],
   ])('keeps %s', (_case, rows, entry, expected) => {
     expect(check(rows, entry)).toEqual(expected);
   });
@@ -549,6 +850,52 @@ describe('verifySpeakerMap: single-entry support', () => {
 
   it('drops a label that answers to two different names in a roll call', () => {
     expect(check(MERGED, claim('A', 'Todd', null, [0, 'Todd?'], [2, 'Ferris?']))).toEqual({});
+  });
+
+  it('drops a label that answered another name-like call-on the model left out', () => {
+    expect(check(MERGED, claim('A', 'Todd', null, [0, 'Todd?']))).toEqual({});
+  });
+
+  it('drops a label whose two call-ons give different exact names, even sharing a word', () => {
+    const rows: [string, string][] = [
+      ['B', 'Todd Barnaby?'],
+      ['A', 'Here.'],
+      ['B', 'Todd Ferris?'],
+      ['A', 'Present.'],
+    ];
+    expect(
+      check(rows, claim('A', 'Todd Barnaby', null, [0, 'Todd Barnaby?'], [2, 'Todd Ferris?'])),
+    ).toEqual({});
+  });
+
+  it('drops a label whose two call-ons give different exact roles, even sharing a word', () => {
+    const rows: [string, string][] = [
+      ['B', 'Next, the chair of the board.'],
+      ['A', 'Thanks.'],
+      ['B', 'Next, board member Ferris?'],
+      ['A', 'Sure.'],
+    ];
+    expect(
+      check(
+        rows,
+        claim(
+          'A',
+          null,
+          'Chair of the Board',
+          [0, 'the chair of the board'],
+          [2, 'board member Ferris?'],
+        ),
+      ),
+    ).toEqual({});
+  });
+
+  it('keeps a name and a role called separately when the claim has both', () => {
+    expect(
+      verifySpeakerMap(
+        out(claim('A', 'Todd', 'Town Manager', [3, 'Todd?'], [7, "Town Manager's report."])),
+        MEETING,
+      ),
+    ).toEqual({ A: { role: 'Town Manager', name: 'Todd' } });
   });
 
   it('does not pool two entries into one name', () => {
@@ -573,14 +920,17 @@ describe('buildTTokenInput with a speaker map', () => {
     const map = verifySpeakerMap(
       out(
         TODD_ROLL_CALL,
-        claim('B', 'Marigold Pettibone', 'Chair', [1, "I'm Marigold Pettibone, chair"]),
+        claim('B', 'Marigold Pettibone', 'Chair of the Board', [
+          1,
+          "I'm Marigold Pettibone, chair of the board",
+        ]),
       ),
       MEETING,
     );
     const rendered = buildTTokenInput(MEETING, map).text.split('\n');
     expect(rendered[4]).toBe('[T4] A (Todd): Here.');
     expect(rendered[1]).toBe(
-      "[T1] B (Chair, Marigold Pettibone): I'm Marigold Pettibone, chair of the board.",
+      "[T1] B (Chair of the Board, Marigold Pettibone): I'm Marigold Pettibone, chair of the board.",
     );
     expect(rendered[6]).toBe('[T6] C: Present.');
   });
@@ -664,7 +1014,9 @@ describe('SPEAKER_MAP_SYSTEM_PROMPT', () => {
     'the exact words',
     'Unknown is fine.',
     'Most residents will be unknown.',
-    'the quote must start with',
+    'the quote must start at the beginning of a sentence',
+    'a question or a "next"-style call',
+    'Thanks and acknowledgments are not call-ons',
     'Thanking or referring to someone is not calling on the next speaker',
     'A label that answers to two different names gets null for both role and name.',
   ])('contains %j', (phrase) => {

@@ -5,7 +5,8 @@ export { buildTTokenInput, parseTTokenIndex, validateTTokens } from './t-tokens.
 export type { Utterance } from './t-tokens.js';
 
 export {
-  CALL_ON_MAX_WORDS,
+  CALL_ON_CUE,
+  CALL_ON_FILLERS,
   CALL_ON_REJECT,
   SELF_ID_CUE,
   SPEAKER_EVIDENCE_WINDOW,
