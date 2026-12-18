@@ -2,7 +2,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createServiceClient } from '@duly-noted/db';
-import { checkSegments, checkSummary, formatHms, type QualityFlag } from '@duly-noted/shared';
+import {
+  checkSegments,
+  checkSummary,
+  formatHms,
+  formatSpeakerList,
+  type QualityFlag,
+} from '@duly-noted/shared';
 import { loadEnv } from '../src/env.js';
 import { createAnthropicCaller } from '../src/pipeline/anthropic.js';
 import { segmentTranscript } from '../src/pipeline/segment.js';
@@ -109,6 +115,7 @@ async function main(): Promise<void> {
       const raw = await downloadTranscript(supabase, m.transcript_url);
       const result = await segmentTranscript(callStructured, m.id, raw, metadata);
       const sourceText = result.segments.map((s) => s.transcript_text).join('\n');
+      const speakers = formatSpeakerList(result.speakerMap);
       const summary = await summarizeSegments(
         callStructured,
         {
@@ -117,6 +124,8 @@ async function main(): Promise<void> {
           meetingTitle: m.title,
           meetingDate: m.meeting_date,
           segments: result.segments,
+          // Production summarization has no speaker map yet; the eval does.
+          speakers,
         },
         `eval summary meeting_id=${m.id}`,
         { sourceText, metadata, meetingId: m.id },
@@ -137,12 +146,18 @@ async function main(): Promise<void> {
 
       writeFileSync(
         join(outDir, `${m.id}.json`),
-        JSON.stringify({ segments: result.segments, summary, flags: ordered }, null, 2),
+        JSON.stringify(
+          { speakerMap: result.speakerMap, segments: result.segments, summary, flags: ordered },
+          null,
+          2,
+        ),
       );
       const lines = [
         `# ${townName} ${boardName} · ${m.meeting_date ?? 'no date'}`,
         '',
         `Meeting ${m.id}`,
+        '',
+        `Speakers: ${speakers || 'none identified'}`,
         '',
         '## Summary',
         '',

@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json } from '@duly-noted/db';
 import {
   DESCRIPTION_MAX_LEN,
+  SPEAKER_MAP_SYSTEM_PROMPT,
   STEP_1_SYSTEM_PROMPT,
   STEP_2_SYSTEM_PROMPT,
   STEP_3_SYSTEM_PROMPT,
@@ -11,6 +12,8 @@ import {
   checkSegments,
   parseTTokenIndex,
   redactExecutiveSessions,
+  speakerMapJsonSchema,
+  speakerMapOutputSchema,
   utteranceLine,
   step1JsonSchema,
   step1OutputSchema,
@@ -19,9 +22,11 @@ import {
   step3JsonSchema,
   step3OutputSchema,
   validateTTokens,
+  verifySpeakerMap,
   type MarkerType,
   type QualityFlag,
   type QualityMetadata,
+  type SpeakerMap,
   type Step1Marker,
   type Utterance,
 } from '@duly-noted/shared';
@@ -36,7 +41,10 @@ import { describeLlmError, logQualityRetry, problemLines, retryTriggers } from '
 // with the answer, so they leave room for it: the answers themselves are a
 // marker list (step 1), one token (step 2) and a title plus description
 // (step 3). A cap is a ceiling; only generated tokens are billed. Step 1
-// stays under the SDK's non-streaming limit (~21K tokens).
+// stays under the SDK's non-streaming limit (~21K tokens). The speaker map's
+// answer is a short list, but it reads the whole transcript in one prompt,
+// so it gets step 1's room for thinking.
+const SPEAKER_MAP_MAX_TOKENS = 16000;
 const STEP_1_MAX_TOKENS = 16000;
 const STEP_2_MAX_TOKENS = 4096;
 const STEP_3_MAX_TOKENS = 8192;
@@ -191,6 +199,42 @@ async function claimSegmentingMeeting(
     throw new Error('claim_segmenting_meeting RPC returned empty row in non-empty data array');
   }
   return row;
+}
+
+/**
+ * One speaker-map call over the whole (already redacted) transcript, as
+ * plain T-lines, then verifySpeakerMap. Optional: a call that throws or an
+ * answer that fails validation is logged and yields an empty map, and the
+ * meeting goes on with letter-only lines. The logs carry counts only, never
+ * a name or role.
+ */
+async function identifySpeakers(
+  callStructured: CallStructured,
+  meetingId: string,
+  utterances: Utterance[],
+  plainText: string,
+): Promise<SpeakerMap> {
+  try {
+    const raw = await callStructured({
+      systemPrompt: SPEAKER_MAP_SYSTEM_PROMPT,
+      userPrompt: plainText,
+      jsonSchema: speakerMapJsonSchema,
+      maxTokens: SPEAKER_MAP_MAX_TOKENS,
+    });
+    const parsed = speakerMapOutputSchema.parse(raw);
+    const speakerMap = verifySpeakerMap(parsed, utterances);
+    const labels = parsed.speakers.length;
+    const identified = Object.keys(speakerMap).length;
+    console.log(
+      `speaker-map meeting_id=${meetingId} labels=${labels} identified=${identified} dropped=${labels - identified}`,
+    );
+    return speakerMap;
+  } catch (err) {
+    console.warn(
+      `speaker-map-failed meeting_id=${meetingId} error=${describeLlmError(err, 'speaker-map')}`,
+    );
+    return {};
+  }
 }
 
 async function extractMarkers(
@@ -420,6 +464,7 @@ async function generateTitlesAndDescriptions(
   markers: Step1Marker[],
   ends: string[],
   lines: string[],
+  plainLines: string[],
   utterances: Utterance[],
 ): Promise<{ segments: SegmentRow[]; prompts: string[] }> {
   const segments: SegmentRow[] = [];
@@ -435,7 +480,8 @@ async function generateTitlesAndDescriptions(
     }
     const startIdx = tIndex(marker.start_token);
     const endIdx = tIndex(endToken);
-    const chapterText = lines.slice(startIdx, endIdx + 1).join('\n');
+    // The excerpt is published, so it keeps the letter-only lines.
+    const chapterText = plainLines.slice(startIdx, endIdx + 1).join('\n');
     const userPrompt = buildStep3UserPrompt(marker.marker_type, lines, startIdx, endIdx);
     prompts.push(userPrompt);
     const parsed = await parseWithLengthRetry(
@@ -574,7 +620,10 @@ async function retryFlaggedSegments(
 /**
  * Runs the three LLM steps over a transcript and returns the segment rows.
  * Executive-session text is redacted first, so no LLM prompt and no segment
- * field sees it; the returned utterances are the redacted ones. Chapters whose
+ * field sees it; the returned utterances are the redacted ones. A speaker-map
+ * call then identifies speaker letters from verified evidence, and the step
+ * prompts carry those identities; transcript_text and transcript_excerpt stay
+ * letter-only. The map is returned as speakerMap. Chapters whose
  * wording fails a grounding check against the redacted transcript and
  * `metadata` get one regeneration (retryFlaggedSegments).
  */
@@ -583,7 +632,12 @@ export async function segmentTranscript(
   meetingId: string,
   rawUtterances: Utterance[],
   metadata: QualityMetadata,
-): Promise<{ segments: SegmentRow[]; executiveSessionUnclosed: boolean; utterances: Utterance[] }> {
+): Promise<{
+  segments: SegmentRow[];
+  executiveSessionUnclosed: boolean;
+  utterances: Utterance[];
+  speakerMap: SpeakerMap;
+}> {
   const redaction = redactExecutiveSessions(rawUtterances);
   const utterances = redaction.utterances;
   if (redaction.redactedCount > 0) {
@@ -592,8 +646,11 @@ export async function segmentTranscript(
     );
   }
 
-  const tInput = buildTTokenInput(utterances);
+  const plainText = buildTTokenInput(utterances).text;
+  const speakerMap = await identifySpeakers(callStructured, meetingId, utterances, plainText);
+  const tInput = buildTTokenInput(utterances, speakerMap);
   const lines = tInput.text.split('\n');
+  const plainLines = plainText.split('\n');
 
   let markers = shiftVoteResultMarkers(
     await extractMarkers(callStructured, tInput.text, tInput.lookup),
@@ -634,6 +691,7 @@ export async function segmentTranscript(
     markers,
     ends,
     lines,
+    plainLines,
     utterances,
   );
   const segments = await retryFlaggedSegments(
@@ -644,7 +702,7 @@ export async function segmentTranscript(
     utterances,
     metadata,
   );
-  return { segments, executiveSessionUnclosed: redaction.unclosed, utterances };
+  return { segments, executiveSessionUnclosed: redaction.unclosed, utterances, speakerMap };
 }
 
 export async function runSegmentationOnce(deps: SegmentDeps): Promise<SegmentOutcome> {

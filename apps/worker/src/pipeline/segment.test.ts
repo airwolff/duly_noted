@@ -3,12 +3,15 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@duly-noted/db';
 import {
   EXECUTIVE_SESSION_PLACEHOLDER,
+  SPEAKER_MAP_SYSTEM_PROMPT,
   STEP_1_SYSTEM_PROMPT,
   STEP_2_SYSTEM_PROMPT,
   STEP_3_SYSTEM_PROMPT,
   type QualityMetadata,
   type Step1Marker,
   type Utterance,
+  buildTTokenInput,
+  speakerMapJsonSchema,
 } from '@duly-noted/shared';
 import type { CallStructured } from './anthropic.js';
 import {
@@ -158,6 +161,9 @@ function makeStubClient(options: StubOptions): {
   return { client, rpcCalls, updateCalls };
 }
 
+/** The speaker-map call's answer when it identifies nobody. Every run makes that call first. */
+const NO_SPEAKERS = { speakers: [] };
+
 const synthTranscript = JSON.stringify({
   utterances: [
     { start: 0, end: 3000, text: 'Welcome to the meeting.', speaker: 'A' },
@@ -187,6 +193,7 @@ describe('runSegmentationOnce', () => {
 
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }],
       })
@@ -201,7 +208,7 @@ describe('runSegmentationOnce', () => {
       expect(outcome.segmentCount).toBe(1);
     }
 
-    expect(callStructured).toHaveBeenCalledTimes(3);
+    expect(callStructured).toHaveBeenCalledTimes(4);
     const completeCall = rpcCalls.find((c) => c.fn === 'complete_segmentation');
     expect(completeCall).toBeDefined();
     const args = completeCall!.args as { p_meeting_id: string; p_segments: unknown[] };
@@ -233,6 +240,7 @@ describe('runSegmentationOnce', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({ markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }] })
       .mockResolvedValueOnce({ end_token: '[T2]' })
       .mockResolvedValueOnce({ title: 'Item', description: 'Discussion.' });
@@ -325,6 +333,7 @@ describe('runSegmentationOnce', () => {
     const oversizeTitle = 'x'.repeat(121);
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }],
       })
@@ -354,6 +363,7 @@ describe('runSegmentationOnce', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T1]' }],
       })
@@ -381,6 +391,7 @@ describe('runSegmentationOnce', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T2]' }],
       })
@@ -407,6 +418,7 @@ describe('runSegmentationOnce', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({ markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }] })
       .mockResolvedValueOnce({ end_token: '[T2]' })
       .mockResolvedValueOnce({ title: 'Budget', description: 'Discussion of the budget.' });
@@ -434,9 +446,12 @@ describe('runSegmentationOnce', () => {
       },
       transcriptJson: synthTranscript,
     });
-    const callStructured: CallStructured = vi.fn().mockResolvedValueOnce({
-      markers: [{ marker_type: 'VOTE', start_token: '[T99]' }],
-    });
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
+      .mockResolvedValueOnce({
+        markers: [{ marker_type: 'VOTE', start_token: '[T99]' }],
+      });
 
     const outcome = await runSegmentationOnce({ supabase: client, callStructured });
 
@@ -444,7 +459,7 @@ describe('runSegmentationOnce', () => {
     if (outcome.kind === 'failed') {
       expect(outcome.message).toMatch(/\[T99\]/);
     }
-    expect(callStructured).toHaveBeenCalledTimes(1);
+    expect(callStructured).toHaveBeenCalledTimes(2);
     const failPatch = updateCalls.find((c) => c.patch.status === 'failed');
     expect(failPatch).toBeDefined();
   });
@@ -514,6 +529,7 @@ describe('runSegmentationOnce: contiguous chapters', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'VOTE', start_token: '[T3]' },
@@ -529,7 +545,7 @@ describe('runSegmentationOnce: contiguous chapters', () => {
     const segments = completedSegments(rpcCalls);
     expect(segments).toHaveLength(1);
     expect(segments[0]!.marker_type).toBe('AGENDA_ITEM');
-    expect(callStructured).toHaveBeenCalledTimes(3);
+    expect(callStructured).toHaveBeenCalledTimes(4);
   });
 
   it('ends each chapter where the next starts and calls step 2 only for the last', async () => {
@@ -539,6 +555,7 @@ describe('runSegmentationOnce: contiguous chapters', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -567,7 +584,7 @@ describe('runSegmentationOnce: contiguous chapters', () => {
     expect(String(segments[2]!.transcript_text).split('\n')).toHaveLength(3);
 
     const calls = callsOf(callStructured);
-    expect(calls).toHaveLength(1 + 1 + 3);
+    expect(calls).toHaveLength(1 + 1 + 1 + 3);
     const step2Calls = calls.filter((c) => c.systemPrompt === STEP_2_SYSTEM_PROMPT);
     expect(step2Calls).toHaveLength(1);
     const step2Transcript = step2Calls[0]!.userPrompt.split('Transcript:\n')[1]!;
@@ -582,6 +599,7 @@ describe('runSegmentationOnce: contiguous chapters', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -609,6 +627,7 @@ describe('runSegmentationOnce: contiguous chapters', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'PROCEDURE', start_token: '[T0]' },
@@ -635,6 +654,7 @@ describe('runSegmentationOnce: contiguous chapters', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -697,6 +717,7 @@ describe('segmentTranscript: executive-session redaction', () => {
   it('never sends or returns the private text, and reports a closed session', async () => {
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -715,6 +736,14 @@ describe('segmentTranscript: executive-session redaction', () => {
       expect(prompt).not.toContain(PRIVATE);
     }
     expect(prompts[0]).toContain(EXECUTIVE_SESSION_PLACEHOLDER);
+    const speakerMapCalls = callsOf(callStructured).filter(
+      (c) => c.systemPrompt === SPEAKER_MAP_SYSTEM_PROMPT,
+    );
+    expect(speakerMapCalls).toHaveLength(1);
+    expect(speakerMapCalls[0]!.userPrompt).not.toContain(PRIVATE);
+    expect(speakerMapCalls[0]!.userPrompt).toContain(EXECUTIVE_SESSION_PLACEHOLDER);
+    const step1 = callsOf(callStructured).filter((c) => c.systemPrompt === STEP_1_SYSTEM_PROMPT);
+    expect(step1[0]!.userPrompt).toContain(EXECUTIVE_SESSION_PLACEHOLDER);
     for (const segment of result.segments) {
       for (const value of Object.values(segment)) {
         expect(String(value)).not.toContain(PRIVATE);
@@ -741,6 +770,7 @@ describe('segmentTranscript: executive-session redaction', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -791,6 +821,7 @@ describe('segmentTranscript: re-split of long chapters', () => {
   it('makes one step1-resplit call for a 40-minute chapter, holding only its lines', async () => {
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'PROCEDURE', start_token: '[T0]' },
@@ -819,12 +850,13 @@ describe('segmentTranscript: re-split of long chapters', () => {
         ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `[T${n}] A: Line ${n}.`),
       ].join('\n'),
     );
-    expect(callsOf(callStructured)).toHaveLength(1 + 1 + 1 + 3);
+    expect(callsOf(callStructured)).toHaveLength(1 + 1 + 1 + 1 + 3);
   });
 
   it('merges inside markers as DISCUSSION and drops those outside or on the start token', async () => {
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'PROCEDURE', start_token: '[T0]' },
@@ -873,6 +905,7 @@ describe('segmentTranscript: re-split of long chapters', () => {
   it('makes no re-split call for a chapter of exactly 30 minutes', async () => {
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -891,12 +924,13 @@ describe('segmentTranscript: re-split of long chapters', () => {
 
     expect(segments[0]!.end_time_seconds - segments[0]!.start_time_seconds).toBe(1800);
     expect(resplitCalls(callStructured)).toHaveLength(0);
-    expect(callsOf(callStructured)).toHaveLength(1 + 1 + 2);
+    expect(callsOf(callStructured)).toHaveLength(1 + 1 + 1 + 2);
   });
 
   it('keeps the step-2 end for a re-split last chapter and calls step 2 once', async () => {
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -939,6 +973,7 @@ describe('segmentTranscript: re-split of long chapters', () => {
     };
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce(markers)
       .mockResolvedValueOnce({ end_token: '[T9]' })
       .mockResolvedValueOnce({ markers: [] })
@@ -1083,6 +1118,7 @@ describe('shiftVoteResultMarkers', () => {
   it('keeps the tally in the VOTE chapter end to end', async () => {
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'PROCEDURE', start_token: '[T0]' },
@@ -1118,6 +1154,7 @@ describe('segmentTranscript: fix round 1', () => {
     });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'VOTE', start_token: '[T0]' },
@@ -1145,6 +1182,7 @@ describe('segmentTranscript: fix round 1', () => {
   it('keeps the chapter and logs when the re-split call throws', async () => {
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'PROCEDURE', start_token: '[T0]' },
@@ -1177,6 +1215,7 @@ describe('segmentTranscript: fix round 1', () => {
   it('keeps the chapter, and logs no transcript text, when the re-split output fails to parse', async () => {
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'PROCEDURE', start_token: '[T0]' },
@@ -1225,6 +1264,7 @@ describe('segmentTranscript: fix round 1', () => {
     }));
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({ markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }] })
       .mockResolvedValueOnce({ end_token: '[T6]' })
       .mockResolvedValueOnce({ markers: [] })
@@ -1244,6 +1284,7 @@ describe('segmentTranscript: fix round 1', () => {
     const utterances = withTexts({ 8: 'Motion carries 3-0-0.' });
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -1279,10 +1320,11 @@ describe('segmentTranscript: quality retry gate', () => {
   };
   const CLEAN = { title: 'Road budget', description: 'The board took up the road budget.' };
 
-  /** Step 1 and step 2 for one chapter over all three lines, then the given step-3 answers. */
+  /** The speaker map, then step 1 and step 2 for one chapter over all three lines, then the given step-3 answers. */
   function oneChapter(...step3: unknown[]): CallStructured {
     const fn = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({ markers: [{ marker_type: 'AGENDA_ITEM', start_token: '[T0]' }] })
       .mockResolvedValueOnce({ end_token: '[T2]' });
     for (const answer of step3) {
@@ -1317,7 +1359,7 @@ describe('segmentTranscript: quality retry gate', () => {
     const { segments } = await segmentTranscript(callStructured, 'meeting-q', ROAD, META);
     logs.restore();
 
-    expect(callStructured).toHaveBeenCalledTimes(4);
+    expect(callStructured).toHaveBeenCalledTimes(5);
     const [first, retry] = step3Calls(callStructured);
     expect(retry!.jsonSchema).toBe(first!.jsonSchema);
     expect(retry!.maxTokens).toBe(first!.maxTokens);
@@ -1341,7 +1383,7 @@ describe('segmentTranscript: quality retry gate', () => {
     const { segments } = await segmentTranscript(callStructured, 'meeting-q', ROAD, META);
     logs.restore();
 
-    expect(callStructured).toHaveBeenCalledTimes(4);
+    expect(callStructured).toHaveBeenCalledTimes(5);
     expect(segments[0]!.title).toBe(DIRTY.title);
     expect(logs.lines()).toContain(
       'quality-retry meeting_id=meeting-q target=segment:0 flags_before=2 flags_after=2 kept=original',
@@ -1374,7 +1416,7 @@ describe('segmentTranscript: quality retry gate', () => {
     logs.restore();
 
     expect(outcome.kind).toBe('segmented');
-    expect(callStructured).toHaveBeenCalledTimes(4);
+    expect(callStructured).toHaveBeenCalledTimes(5);
     expect(completedSegments(rpcCalls)[0]!.title).toBe(DIRTY.title);
     expect(
       logs
@@ -1414,7 +1456,7 @@ describe('segmentTranscript: quality retry gate', () => {
     const outcome = await runSegmentationOnce({ supabase: client, callStructured });
 
     expect(outcome.kind).toBe('segmented');
-    expect(callStructured).toHaveBeenCalledTimes(3);
+    expect(callStructured).toHaveBeenCalledTimes(4);
     expect(completedSegments(rpcCalls)[0]!.title).toBe(titled.title);
   });
 
@@ -1425,7 +1467,7 @@ describe('segmentTranscript: quality retry gate', () => {
     const { segments } = await segmentTranscript(callStructured, 'meeting-q', ROAD, META);
     logs.restore();
 
-    expect(callStructured).toHaveBeenCalledTimes(3);
+    expect(callStructured).toHaveBeenCalledTimes(4);
     expect(segments[0]!.title).toBe(CLEAN.title);
     expect(logs.lines().some((l) => l.startsWith('quality-retry'))).toBe(false);
   });
@@ -1439,7 +1481,7 @@ describe('segmentTranscript: quality retry gate', () => {
     const { segments } = await segmentTranscript(callStructured, 'meeting-q', ROAD, META);
     logs.restore();
 
-    expect(callStructured).toHaveBeenCalledTimes(4);
+    expect(callStructured).toHaveBeenCalledTimes(5);
     expect(step3Calls(callStructured)[1]!.userPrompt).toContain(
       'These problems were found: Bare speaker label "B" is not a name.',
     );
@@ -1473,6 +1515,7 @@ describe('segmentTranscript: quality retry gate', () => {
     ].map((text, i) => ({ start: i * 1000, end: i * 1000 + 900, text, speaker: 'A' }));
     const callStructured: CallStructured = vi
       .fn()
+      .mockResolvedValueOnce(NO_SPEAKERS)
       .mockResolvedValueOnce({
         markers: [
           { marker_type: 'AGENDA_ITEM', start_token: '[T0]' },
@@ -1498,5 +1541,200 @@ describe('segmentTranscript: quality retry gate', () => {
     expect(retry.userPrompt).not.toContain(PRIVATE);
     expect(segments[2]!.title).toBe('Road budget');
     expect(logs.lines().join('\n')).not.toContain(PRIVATE);
+  });
+});
+
+describe('segmentTranscript: speaker map', () => {
+  // Invented meeting: B chairs, A is the town manager, C a member.
+  const MEETING = [
+    ['B', 'I call the meeting to order. Roll call.'],
+    ['B', 'Todd?'],
+    ['A', 'Here.'],
+    ['B', "Next is the town manager's report."],
+    ['A', 'The culvert on Mill Road is repaired.'],
+    ['C', 'I move we accept the report.'],
+  ].map(([speaker, text], i) => ({
+    start: i * 1000,
+    end: i * 1000 + 900,
+    text: text!,
+    speaker: speaker!,
+  }));
+  const PLAIN = buildTTokenInput(MEETING).text;
+  const IDENTIFIED = '[T4] A (Town Manager, Todd): The culvert on Mill Road is repaired.';
+  const VERIFIED = { A: { role: 'Town Manager', name: 'Todd' } };
+
+  const SPEAKERS = {
+    speakers: [
+      {
+        label: 'A',
+        role: 'Town Manager',
+        name: 'Todd',
+        evidence: [
+          { token: '[T1]', quote: 'Todd?' },
+          { token: '[T3]', quote: "town manager's report" },
+        ],
+      },
+      // Inferred with no evidence: the verifier drops it.
+      { label: 'C', role: 'Treasurer', name: null, evidence: [] },
+    ],
+  };
+
+  function pipeline(speakerMapAnswer: unknown): CallStructured {
+    const fn = vi.fn();
+    if (speakerMapAnswer instanceof Error) fn.mockRejectedValueOnce(speakerMapAnswer);
+    else fn.mockResolvedValueOnce(speakerMapAnswer);
+    return fn
+      .mockResolvedValueOnce({
+        markers: [
+          { marker_type: 'PROCEDURE', start_token: '[T0]' },
+          { marker_type: 'AGENDA_ITEM', start_token: '[T3]' },
+        ],
+      })
+      .mockResolvedValueOnce({ end_token: '[T5]' })
+      .mockResolvedValue({ title: 'Item', description: 'Discussion.' }) as CallStructured;
+  }
+
+  function captureLogs(): { lines: () => string[]; restore: () => void } {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let captured: string[] = [];
+    return {
+      lines: () => captured,
+      restore: () => {
+        captured = [...log.mock.calls, ...warn.mock.calls].map((c) => c.map(String).join(' '));
+        log.mockRestore();
+        warn.mockRestore();
+      },
+    };
+  }
+
+  it('makes one speaker-map call first, over the plain T-lines, and logs counts only', async () => {
+    const callStructured = pipeline(SPEAKERS);
+    const logs = captureLogs();
+
+    const result = await segmentTranscript(callStructured, 'meeting-s', MEETING, META);
+    logs.restore();
+
+    const calls = callsOf(callStructured);
+    expect(calls.filter((c) => c.systemPrompt === SPEAKER_MAP_SYSTEM_PROMPT)).toHaveLength(1);
+    expect(calls[0]!.systemPrompt).toBe(SPEAKER_MAP_SYSTEM_PROMPT);
+    expect(calls[0]!.jsonSchema).toBe(speakerMapJsonSchema);
+    expect(calls[0]!.userPrompt).toBe(PLAIN);
+    expect(calls[1]!.systemPrompt).toBe(STEP_1_SYSTEM_PROMPT);
+
+    expect(result.speakerMap).toEqual(VERIFIED);
+    expect(logs.lines()).toContain(
+      'speaker-map meeting_id=meeting-s labels=2 identified=1 dropped=1',
+    );
+    const logged = logs.lines().join('\n');
+    for (const text of ['Todd', 'Town Manager', 'Treasurer']) {
+      expect(logged).not.toContain(text);
+    }
+  });
+
+  it('carries the verified identity into the step-1, step-2 and step-3 prompts', async () => {
+    const callStructured = pipeline(SPEAKERS);
+    const logs = captureLogs();
+
+    await segmentTranscript(callStructured, 'meeting-s', MEETING, META);
+    logs.restore();
+
+    const calls = callsOf(callStructured);
+    const step1 = calls.filter((c) => c.systemPrompt === STEP_1_SYSTEM_PROMPT);
+    const step2 = calls.filter((c) => c.systemPrompt === STEP_2_SYSTEM_PROMPT);
+    const step3 = calls.filter((c) => c.systemPrompt === STEP_3_SYSTEM_PROMPT);
+    expect(step1).toHaveLength(1);
+    expect(step2).toHaveLength(1);
+    expect(step3).toHaveLength(2);
+    expect(step1[0]!.userPrompt).toBe(buildTTokenInput(MEETING, VERIFIED).text);
+    expect(step1[0]!.userPrompt).toContain(IDENTIFIED);
+    expect(step1[0]!.userPrompt).toContain('[T2] A (Town Manager, Todd): Here.');
+    expect(step1[0]!.userPrompt).toContain('[T5] C: I move we accept the report.');
+    expect(step2[0]!.userPrompt).toContain(IDENTIFIED);
+    expect(step3[1]!.userPrompt).toContain(
+      `Chapter text:\n[T3] B: Next is the town manager's report.\n${IDENTIFIED}`,
+    );
+    expect(step3[0]!.userPrompt).toContain('Context after (not part of this chapter):');
+    expect(step3[0]!.userPrompt).toContain(IDENTIFIED);
+  });
+
+  it('keeps the identity out of transcript_text and the excerpt', async () => {
+    const { client, rpcCalls } = makeStubClient({
+      claimRow: { id: 'meeting-s', transcript_url: 'm/s.json', duration_seconds: 600 },
+      transcriptJson: JSON.stringify({ utterances: MEETING }),
+    });
+    const callStructured = pipeline(SPEAKERS);
+    const logs = captureLogs();
+
+    const outcome = await runSegmentationOnce({ supabase: client, callStructured });
+    logs.restore();
+
+    expect(outcome.kind).toBe('segmented');
+    const segments = completedSegments(rpcCalls);
+    expect(segments[1]!.transcript_text).toBe(
+      [
+        "B: Next is the town manager's report.",
+        'A: The culvert on Mill Road is repaired.',
+        'C: I move we accept the report.',
+      ].join('\n'),
+    );
+    expect(segments[1]!.transcript_excerpt).toBe(
+      [
+        "[T3] B: Next is the town manager's report.",
+        '[T4] A: The culvert on Mill Road is repaired.',
+        '[T5] C: I move we accept the report.',
+      ].join('\n'),
+    );
+    for (const segment of segments) {
+      expect(JSON.stringify(segment)).not.toContain('Todd)');
+      expect(JSON.stringify(segment)).not.toContain('(Town Manager');
+    }
+  });
+
+  it('continues with plain prompts and logs a warning when the speaker-map call throws', async () => {
+    const { client, rpcCalls } = makeStubClient({
+      claimRow: { id: 'meeting-s', transcript_url: 'm/s.json', duration_seconds: 600 },
+      transcriptJson: JSON.stringify({ utterances: MEETING }),
+    });
+    const callStructured = pipeline(new Error('upstream timeout'));
+    const logs = captureLogs();
+
+    const outcome = await runSegmentationOnce({ supabase: client, callStructured });
+    logs.restore();
+
+    expect(outcome.kind).toBe('segmented');
+    expect(completedSegments(rpcCalls)).toHaveLength(2);
+    expect(logs.lines()).toContain(
+      'speaker-map-failed meeting_id=meeting-s error=upstream timeout',
+    );
+    expect(logs.lines().some((l) => l.startsWith('speaker-map meeting_id='))).toBe(false);
+    const calls = callsOf(callStructured);
+    expect(calls.filter((c) => c.systemPrompt === SPEAKER_MAP_SYSTEM_PROMPT)).toHaveLength(1);
+    const step1 = calls.find((c) => c.systemPrompt === STEP_1_SYSTEM_PROMPT)!;
+    expect(step1.userPrompt).toBe(PLAIN);
+    for (const call of calls) {
+      expect(call.userPrompt).not.toContain('(Town Manager');
+    }
+  });
+
+  it('continues with an empty map, logging no model output, when the answer fails validation', async () => {
+    const callStructured = pipeline({
+      speakers: [{ label: 'A', name: 'The culvert on Mill Road' }],
+    });
+    const logs = captureLogs();
+
+    const result = await segmentTranscript(callStructured, 'meeting-s', MEETING, META);
+    logs.restore();
+
+    expect(result.speakerMap).toEqual({});
+    expect(result.segments).toHaveLength(2);
+    const failed = logs.lines().filter((l) => l.startsWith('speaker-map-failed '));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatch(
+      /^speaker-map-failed meeting_id=meeting-s error=invalid speaker-map output \(/,
+    );
+    expect(failed[0]).not.toContain('culvert');
+    const step1 = callsOf(callStructured).find((c) => c.systemPrompt === STEP_1_SYSTEM_PROMPT)!;
+    expect(step1.userPrompt).toBe(PLAIN);
   });
 });
