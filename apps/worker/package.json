@@ -11,7 +11,8 @@
     "lint": "eslint src scripts",
     "test": "vitest run",
     "backfill:embeddings": "tsx --env-file=.env.local scripts/backfill-embeddings.ts",
-    "backfill:transcript-text": "tsx --env-file=.env.local scripts/backfill-transcript-text.ts"
+    "backfill:transcript-text": "tsx --env-file=.env.local scripts/backfill-transcript-text.ts",
+    "quality:report": "tsx --env-file=.env.local scripts/quality-report.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.95.1",
