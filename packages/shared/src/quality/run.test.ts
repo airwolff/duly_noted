@@ -56,7 +56,10 @@ describe('checkSegments', () => {
       metadata: META,
       executiveSessionUnclosed: true,
     });
-    expect(flags.filter((f) => f.check === 'executive-session')).toHaveLength(1);
+    const exec = flags.filter((f) => f.check === 'executive-session');
+    expect(exec).toHaveLength(1);
+    // Recordings routinely stop when a board goes into executive session (ruling R6).
+    expect(exec[0]?.severity).toBe('warn');
   });
 });
 

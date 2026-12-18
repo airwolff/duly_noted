@@ -69,7 +69,8 @@ export function checkSegments(input: {
   if (input.executiveSessionUnclosed) {
     flags.push({
       check: 'executive-session',
-      severity: 'high',
+      // Recordings routinely stop when a board goes into executive session.
+      severity: 'warn',
       where: { meeting: true },
       detail: 'An executive session was entered but never closed',
     });
