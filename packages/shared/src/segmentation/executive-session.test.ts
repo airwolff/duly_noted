@@ -107,6 +107,7 @@ describe('redactExecutiveSessions', () => {
       ]),
     );
     expect(r.redactedCount).toBe(0);
+    expect(r.unclosed).toBe(false);
   });
 
   it('does not treat "exit regular session" as an exit', () => {
@@ -140,6 +141,34 @@ describe('redactExecutiveSessions', () => {
     expect(redactedIdx(r.utterances)).toEqual([2, 7]);
     expect(r.redactedCount).toBe(2);
     expect(r.unclosed).toBe(false);
+  });
+
+  it('redacts a long line that merely contains the word second', () => {
+    const r = redactExecutiveSessions(
+      u([
+        'I move that we enter executive session.',
+        'The second thing about the confidential matter is the amount.',
+      ]),
+    );
+    expect(redactedIdx(r.utterances)).toEqual([1]);
+  });
+
+  it('redacts nothing when only a vote line sits between entry and exit', () => {
+    const r = redactExecutiveSessions(
+      u([
+        'I move that we enter executive session.',
+        'Second.',
+        'Motion to exit executive session.',
+      ]),
+    );
+    expect(r.redactedCount).toBe(0);
+    expect(r.unclosed).toBe(false);
+  });
+
+  it('flags unclosed when the entry is the last utterance', () => {
+    const r = redactExecutiveSessions(u(['I move that we enter executive session.']));
+    expect(r.redactedCount).toBe(0);
+    expect(r.unclosed).toBe(true);
   });
 
   it('does not mutate the input', () => {

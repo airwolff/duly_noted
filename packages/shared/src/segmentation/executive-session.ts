@@ -9,6 +9,13 @@ const EXIT_RE =
   /\b(?:exit|leave|come out of|out of|returning from|return from)\s+(?:the\s+)?executive session|\breturn(?:ing)? to (?:regular|open|public) session|\bback in (?:regular |open |public )?session/i;
 const VOTE_RE = /\bsecond\b|all in favor|\baye\b/i;
 const MAX_VOTE_LINES = 3;
+const MAX_VOTE_LINE_WORDS = 8;
+
+/** A kept vote line is short and matches the vote pattern; longer text is private. */
+function isVoteLine(text: string): boolean {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return words <= MAX_VOTE_LINE_WORDS && VOTE_RE.test(text);
+}
 
 /** An entry needs the entry phrase and a motion cue in the same sentence. */
 function isEntry(text: string): boolean {
@@ -40,7 +47,7 @@ export function redactExecutiveSessions(utterances: Utterance[]): {
     let start = i + 1;
     for (let k = 0; k < MAX_VOTE_LINES; k++) {
       const next = utterances[start];
-      if (!next || !VOTE_RE.test(next.text)) break;
+      if (!next || !isVoteLine(next.text)) break;
       start++;
     }
     let exit = -1;
