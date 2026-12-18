@@ -107,16 +107,23 @@ describe('checkBareSpeakerLabels', () => {
     'B said the bridge',
     'Member A moved to adjourn',
     'with I suggesting a disclaimer',
+    'with A confirming the line',
   ])('flags %s', (text) => {
     const flags = checkBareSpeakerLabels(text, WHERE);
     expect(flags).toHaveLength(1);
     expect(flags[0]?.check).toBe('bare-speaker-label');
     expect(flags[0]?.severity).toBe('warn');
   });
-  it.each(['A resident said', 'Plan B was chosen', 'Vote: Article A passed'])(
-    'does not flag %s',
-    (text) => {
-      expect(checkBareSpeakerLabels(text, WHERE)).toEqual([]);
-    },
-  );
+  it.each([
+    'A resident said',
+    'Plan B was chosen',
+    'Vote: Article A passed',
+    'A proposed ordinance would',
+    'Done. A suggested change',
+    'A recommended fix',
+    'Option C recommended',
+    'Phase I proposed',
+  ])('does not flag %s', (text) => {
+    expect(checkBareSpeakerLabels(text, WHERE)).toEqual([]);
+  });
 });

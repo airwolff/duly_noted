@@ -117,11 +117,15 @@ export function checkUngroundedTerms(args: {
 const BARE_LABEL_PATTERN =
   /\b(?:Member|Speaker)\s+[A-Z]\b|\b[A-Z]\b(?=\s+(?:said|says|moved|seconded|asked|agreed|confirmed|confirming|explained|noted|noting|reported|suggested|suggesting|stated|proposed|responded|replied|added|raised|presented|questioned|urged|recommended|argued|announced|offered|read)\b)/g;
 
+const EXCLUDED_PREFIX =
+  /\b(?:Plan|Article|Measure|Option|Exhibit|Appendix|Phase|Question|Proposition|Zone|Ward|Section|Schedule|Lot|Map|Building)\s+$/;
+
 export function checkBareSpeakerLabels(text: string, where: QualityWhere): QualityFlag[] {
   const flags: QualityFlag[] = [];
   for (const m of text.matchAll(BARE_LABEL_PATTERN)) {
     const before = text.slice(0, m.index);
-    if (/\b(?:Plan|Article)\s+$/.test(before)) continue;
+    if (EXCLUDED_PREFIX.test(before)) continue;
+    if (m[0] === 'A' && /(?:^|[.?!]\s+)$/.test(before)) continue; // article at sentence start
     flags.push({
       check: 'bare-speaker-label',
       severity: 'warn',

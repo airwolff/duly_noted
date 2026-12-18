@@ -70,3 +70,37 @@ describe('checkSummary', () => {
     expect(flags.map((f) => f.check).sort()).toEqual(['bare-speaker-label', 'ungrounded-term']);
   });
 });
+
+describe('month window', () => {
+  const filler = (from: number, n: number): Utterance[] =>
+    Array.from({ length: n }, (_, i) => utt(from + i, 'filler words'));
+  const base = (extra: Utterance[]): Utterance[] => [utt(0, 'start'), utt(10, 'middle'), ...extra];
+  const run = (utterances: Utterance[], segments: QualitySegment[]) =>
+    checkSegments({ utterances, segments, metadata: META }).filter(
+      (f) => f.check === 'ungrounded-term',
+    );
+
+  it('flags a month 4 utterances after the segment', () => {
+    const u = base([...filler(100, 3), utt(103, 'in July we met')]);
+    expect(run(u, [seg(1, 0, 10, 'The July item')])).toHaveLength(1);
+  });
+  it('accepts a month exactly 3 utterances after the segment', () => {
+    const u = base([...filler(100, 2), utt(102, 'in July we met')]);
+    expect(run(u, [seg(1, 0, 10, 'The July item')])).toEqual([]);
+  });
+  it('flags a month when the segment contains no utterances', () => {
+    const u = [utt(0, 'in July we met'), utt(500, 'later')];
+    expect(run(u, [seg(1, 100, 200, 'The July item')])).toHaveLength(1);
+  });
+});
+
+describe('checkSummary months', () => {
+  it('does not flag a month anywhere in the source text', () => {
+    const flags = checkSummary({
+      summary: 'Approved the July minutes.',
+      sourceText: 'Long ago, in July, minutes were taken.',
+      metadata: META,
+    });
+    expect(flags.filter((f) => f.check === 'ungrounded-term')).toEqual([]);
+  });
+});

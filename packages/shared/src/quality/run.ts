@@ -42,10 +42,11 @@ export function checkSegments(input: {
     });
     let monthHaystack: Set<string>;
     if (inside.length === 0) {
+      // No utterances in range: months can only ground via the meeting date.
       monthHaystack = buildHaystack([], metadata);
     } else {
-      const lo = Math.max(0, Math.min(...inside) - MONTH_WINDOW);
-      const hi = Math.min(utterances.length - 1, Math.max(...inside) + MONTH_WINDOW);
+      const lo = Math.max(0, (inside[0] ?? 0) - MONTH_WINDOW);
+      const hi = Math.min(utterances.length - 1, (inside.at(-1) ?? 0) + MONTH_WINDOW);
       monthHaystack = buildHaystack(
         utterances.slice(lo, hi + 1).map((u) => u.text),
         metadata,
