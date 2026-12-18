@@ -27,7 +27,32 @@ export const GROUNDING_STOPLIST: ReadonlySet<string> = new Set([
   'consent',
   'unanimous',
   'unanimously',
+  // Added from the 2026-12-18 baseline: summary connectives that start sentences,
+  // generic agenda and role words, and standard abbreviations. None names a fact.
+  'following',
+  'during',
+  'after',
+  'headline',
+  'outcome',
+  'final',
+  'entry',
+  'attendees',
+  'consultant',
+  'comprehensive',
+  'procedural',
+  'appointment',
+  'reappointment',
+  'schedule',
+  'selectboard',
+  'mainedot',
+  'fy',
+  'ytd',
+  'am',
+  'pm',
+  'vp',
 ]);
+
+const STOPLIST_STEMS: ReadonlySet<string> = new Set([...GROUNDING_STOPLIST].map((w) => stem(w)));
 
 const MONTHS = [
   'january',
@@ -50,10 +75,63 @@ function normalizeNumber(raw: string): string {
   return raw.replace(/,/g, '');
 }
 
+const MONTH_ABBREVIATIONS: Readonly<Record<string, string>> = {
+  Jan: 'January',
+  Feb: 'February',
+  Mar: 'March',
+  Apr: 'April',
+  Jun: 'June',
+  Jul: 'July',
+  Aug: 'August',
+  Sep: 'September',
+  Sept: 'September',
+  Oct: 'October',
+  Nov: 'November',
+  Dec: 'December',
+};
+
+const WEEKDAY_ABBREVIATIONS: Readonly<Record<string, string>> = {
+  Tue: 'Tuesday',
+  Tues: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Thur: 'Thursday',
+  Thurs: 'Thursday',
+  Fri: 'Friday',
+};
+
+/** "Feb 27" -> "February 27"; only before a day, so a name like "Jan" is left alone. */
+function expandAbbreviations(text: string): string {
+  return text
+    .replace(
+      /\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b\.?(?=\s*\d)/g,
+      (m, abbr: string) => MONTH_ABBREVIATIONS[abbr] ?? m,
+    )
+    .replace(
+      /\b(Tues?|Wed|Thu(?:rs?)?|Fri)\b\.?/g,
+      (m, abbr: string) => WEEKDAY_ABBREVIATIONS[abbr] ?? m,
+    );
+}
+
+/**
+ * Light inflection normalization, applied to both sides: strips one trailing
+ * s, ing or ed, then a final e and a doubled final consonant, so culverts ~
+ * culvert, sitting ~ sit, scheduling ~ schedule, trustee ~ trustees.
+ */
+export function stem(word: string): string {
+  let w = word.toLowerCase();
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) w = w.slice(0, -1);
+  else if (w.length > 5 && w.endsWith('ing')) w = w.slice(0, -3);
+  else if (w.length > 4 && w.endsWith('ed')) w = w.slice(0, -2);
+  if (w.length > 3 && w.endsWith('e')) w = w.slice(0, -1);
+  if (w.length > 3 && /([b-df-hj-np-tv-z])\1$/.test(w)) w = w.slice(0, -1);
+  return w;
+}
+
 /** Capitalized words (hyphen-split, possessive stripped) and normalized numbers. */
 export function extractTerms(text: string): string[] {
   const terms: string[] = [];
-  const cleaned = text.replace(/['’]s\b/g, '');
+  const cleaned = expandAbbreviations(text).replace(/['’]s\b/g, '');
   for (const token of cleaned.split(/[^A-Za-z0-9$,.]+|-/)) {
     const word = token.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
     if (/^[A-Z][A-Za-z]+$/.test(word)) terms.push(word);
@@ -64,7 +142,10 @@ export function extractTerms(text: string): string[] {
 
 function addWords(set: Set<string>, text: string): void {
   for (const w of text.toLowerCase().split(/[^a-z]+/)) {
-    if (w) set.add(w);
+    if (w) {
+      set.add(w);
+      set.add(stem(w));
+    }
   }
   for (const m of text.matchAll(NUMBER_PATTERN)) set.add(normalizeNumber(m[0]));
 }
@@ -97,14 +178,18 @@ export function checkUngroundedTerms(args: {
   const seen = new Set<string>();
   for (const term of extractTerms(text)) {
     const key = term.toLowerCase();
-    if (seen.has(key) || GROUNDING_STOPLIST.has(key)) continue;
+    if (seen.has(key) || GROUNDING_STOPLIST.has(key) || STOPLIST_STEMS.has(stem(key))) continue;
     seen.add(key);
     const isMonth = (MONTHS as readonly string[]).includes(key);
     const pool = isMonth && monthHaystack ? monthHaystack : haystack;
-    if (pool.has(key)) continue;
+    // Months match exactly; other words also match on their stem.
+    if (pool.has(key) || (!isMonth && pool.has(stem(key)))) continue;
+    // ASR writes numbers loosely ("$740.490", "Section 4056A"), so a missing
+    // number is worth a look but is not presumed invented.
+    const isNumber = /^\d/.test(key);
     flags.push({
       check: 'ungrounded-term',
-      severity: 'high',
+      severity: isNumber ? 'warn' : 'high',
       where,
       detail: isMonth
         ? `Month "${term}" in the ${field} does not appear near this segment's transcript`

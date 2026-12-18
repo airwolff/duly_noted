@@ -101,6 +101,102 @@ describe('checkUngroundedTerms', () => {
   });
 });
 
+describe('checkUngroundedTerms tuning (baseline false positives)', () => {
+  const run = (text: string, transcript: string[], monthTranscript?: string[]) =>
+    checkUngroundedTerms({
+      text,
+      where: WHERE,
+      field: 'description',
+      haystack: buildHaystack(transcript, META),
+      monthHaystack: monthTranscript ? buildHaystack(monthTranscript, META) : undefined,
+    });
+
+  it('reads an abbreviated month before a day as the month (24dd1b5f)', () => {
+    const text =
+      'statutory notice requirements were met, with posting on Feb 27 and newspaper publications';
+    const near = ['The notice was posted on the public bulletin board on February 27th.'];
+    expect(run(text, near, near)).toEqual([]);
+  });
+  it('still checks an abbreviated month against the month window (80f5df24)', () => {
+    const text = 'Clarification was made that the Dec. 9 workshop will be broadcast';
+    const flags = run(
+      text,
+      ['Clarification: either December 8th or December 10th, the 9 workshop'],
+      ['Clarification: the 9 workshop'],
+    );
+    expect(flags).toHaveLength(1);
+    expect(flags[0]?.detail).toContain('December');
+  });
+  it('does not expand a capitalized "Jan" that is not followed by a day', () => {
+    expect(run('Jan reported the budget', ['the budget in January'])).toHaveLength(1);
+  });
+  it('reads an abbreviated weekday as the weekday (6796cf74)', () => {
+    const text = 'the scope of catering events (Wed–Sat, 11am–9pm through July)';
+    expect(run(text, ['meets Wednesday, June 24th', 'events sat from 11 to 9 in July'])).toEqual(
+      [],
+    );
+  });
+  it.each([
+    ['Mowing, Culverts, Winter Sand', 'mowing, culvert replacement, winter sand'],
+    ['Sitting as the Board of Assessors', 'Somebody could sit down there; the assessors'],
+    ['Convening as the Board of Assessors', 'that we convene as the board of assessors'],
+    ['Seconded by Doug and approved', 'So second. Doug, yes.'],
+    ['the Elliotts filed a second abatement', 'Stephanie and Daniel Elliott.'],
+    ['protecting the Harringtons farm stand', 'Chris and Karen Harrington'],
+    ['Transfers from building reserve', 'we move to a transfer of $7,000'],
+    ['Pole permit request', 'for 3 or possibly 4 poles beyond that'],
+    ['Cemetery Trustee', 'we have a cemetery trustees position'],
+    [
+      'Scheduling the board priorities workshop',
+      'the committee meeting that is scheduled for tomorrow',
+    ],
+  ])('matches inflected forms: %s', (text, transcript) => {
+    expect(run(text, [transcript])).toEqual([]);
+  });
+  it('inflection matching keeps invented names flagged', () => {
+    const transcript = ['Todd said the bridge in Burgessville is closed', 'the normal order'];
+    const flags = run('Burgess reported; Norm moved; Chris seconded', transcript);
+    expect(flags.map((f) => f.detail)).toEqual([
+      expect.stringContaining('"Burgess"'),
+      expect.stringContaining('"Norm"'),
+      expect.stringContaining('"Chris"'),
+    ]);
+  });
+  it.each([
+    'Following approval of the two licenses (5-0), the board took up Lee Street.',
+    'During public comment, a resident spoke.',
+    'After accepting the minutes, the board adjourned.',
+    'Fixed asset accounting services for FY audit',
+    'Selectboard returned from executive session and received brief updates.',
+    'Reappointment of member with attendance issues tabled',
+    'Appointment of Building Inspector',
+    'Scheduling of December workshops',
+    'a MaineDOT Clean Ports Planning Project meeting',
+    'Headline actions included authorizing the plan.',
+    'Outcome of the vote is not reflected in the record.',
+    'Final warrant language will come in August.',
+    'Entry into executive session',
+    'Attendees introduced at the outset included the clerk.',
+    'Consultant Max presented the plan.',
+    'the ongoing Comprehensive Plan work',
+    'Procedural handling of announcements',
+    'The meeting adjourned at 5:57 PM.',
+    'with 105 in town YTD',
+    'Shiloh for VP',
+  ])('does not flag generic words: %s', (text) => {
+    const transcript = [
+      'the December 8th Lee Street Max Shiloh 5 0 57 105 August fixed building inspector clean ports planning project plan',
+    ];
+    expect(run(text, transcript, transcript)).toEqual([]);
+  });
+  it('rates a number that is not in the transcript as warn, not high (3b7a0e53)', () => {
+    const flags = run('increase the appropriation to $740,490', ['from $739.90 to $740.490']);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]?.severity).toBe('warn');
+    expect(flags[0]?.detail).toContain('"740490"');
+  });
+});
+
 describe('checkBareSpeakerLabels', () => {
   it.each([
     'with E confirming the line',
