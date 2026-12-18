@@ -100,8 +100,15 @@ async function main(): Promise<void> {
       const board = boards.get(m.board_id);
       const townName = board ? (towns.get(board.town_id) ?? '?') : '?';
       const boardName = board?.name ?? '?';
+      const metadata = {
+        townName,
+        boardName,
+        meetingTitle: m.title,
+        meetingDate: m.meeting_date,
+      };
       const raw = await downloadTranscript(supabase, m.transcript_url);
-      const result = await segmentTranscript(callStructured, m.id, raw);
+      const result = await segmentTranscript(callStructured, m.id, raw, metadata);
+      const sourceText = result.segments.map((s) => s.transcript_text).join('\n');
       const summary = await summarizeSegments(
         callStructured,
         {
@@ -112,13 +119,8 @@ async function main(): Promise<void> {
           segments: result.segments,
         },
         `eval summary meeting_id=${m.id}`,
+        { sourceText, metadata, meetingId: m.id },
       );
-      const metadata = {
-        townName,
-        boardName,
-        meetingTitle: m.title,
-        meetingDate: m.meeting_date,
-      };
       const flags: QualityFlag[] = [
         ...checkSegments({
           utterances: result.utterances,
@@ -126,11 +128,7 @@ async function main(): Promise<void> {
           metadata,
           executiveSessionUnclosed: result.executiveSessionUnclosed,
         }),
-        ...checkSummary({
-          summary,
-          sourceText: result.segments.map((s) => s.transcript_text).join('\n'),
-          metadata,
-        }),
+        ...checkSummary({ summary, sourceText, metadata }),
       ];
       const ordered = [
         ...flags.filter((f) => f.severity === 'high'),

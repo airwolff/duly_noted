@@ -8,6 +8,7 @@ import {
   STEP_3_SYSTEM_PROMPT,
   TITLE_MAX_LEN,
   buildTTokenInput,
+  checkSegments,
   parseTTokenIndex,
   redactExecutiveSessions,
   utteranceLine,
@@ -19,6 +20,8 @@ import {
   step3OutputSchema,
   validateTTokens,
   type MarkerType,
+  type QualityFlag,
+  type QualityMetadata,
   type Step1Marker,
   type Utterance,
 } from '@duly-noted/shared';
@@ -26,6 +29,8 @@ import type { CallStructured } from './anthropic.js';
 import { failRun, type FailOutcome } from './fail.js';
 import { downloadTranscript } from './transcript.js';
 import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
+import { loadQualityMetadata } from './meeting-metadata.js';
+import { describeLlmError, logQualityRetry, problemLines, retryTriggers } from './quality-retry.js';
 
 // Output caps per call. Adaptive thinking (anthropic.ts) shares each cap
 // with the answer, so they leave room for it: the answers themselves are a
@@ -288,20 +293,6 @@ function contiguousEnds(markers: Step1Marker[], lastEnd: string): string[] {
 }
 
 /**
- * A log-safe description of a failed re-split. Parse errors are reduced to
- * their issue paths and codes, and JSON errors to a fixed string, because
- * their messages can quote model output, which can quote the transcript.
- */
-function describeResplitError(err: unknown): string {
-  if (err instanceof ZodError) {
-    return `invalid step1 output (${err.issues.map((i) => `${i.path.join('.')}:${i.code}`).join(', ')})`;
-  }
-  if (err instanceof SyntaxError) return 'invalid JSON in step1 output';
-  const message = err instanceof Error ? err.message : String(err);
-  return message.replace(/\s+/g, ' ').slice(0, 200);
-}
-
-/**
  * One extra step-1 call for each chapter longer than LONG_CHAPTER_SECONDS,
  * over that chapter's lines only. Returned markers strictly inside the
  * chapter are kept as DISCUSSION; anything else is dropped. One round only:
@@ -348,7 +339,7 @@ async function resplitLongChapters(
       parsed = step1OutputSchema.parse(raw);
     } catch (err) {
       console.warn(
-        `step1-resplit-failed meeting_id=${meetingId} start_token=${marker.start_token} error=${describeResplitError(err)}`,
+        `step1-resplit-failed meeting_id=${meetingId} start_token=${marker.start_token} error=${describeLlmError(err, 'step1')}`,
       );
       continue;
     }
@@ -430,8 +421,9 @@ async function generateTitlesAndDescriptions(
   ends: string[],
   lines: string[],
   utterances: Utterance[],
-): Promise<SegmentRow[]> {
+): Promise<{ segments: SegmentRow[]; prompts: string[] }> {
   const segments: SegmentRow[] = [];
+  const prompts: string[] = [];
   for (let i = 0; i < markers.length; i += 1) {
     const marker = markers[i];
     const endToken = ends[i];
@@ -445,6 +437,7 @@ async function generateTitlesAndDescriptions(
     const endIdx = tIndex(endToken);
     const chapterText = lines.slice(startIdx, endIdx + 1).join('\n');
     const userPrompt = buildStep3UserPrompt(marker.marker_type, lines, startIdx, endIdx);
+    prompts.push(userPrompt);
     const parsed = await parseWithLengthRetry(
       (correctionNote) =>
         callStructured({
@@ -490,18 +483,106 @@ async function generateTitlesAndDescriptions(
         .join('\n'),
     });
   }
-  return segments;
+  return { segments, prompts };
+}
+
+export function buildStep3CorrectionNote(
+  title: string,
+  description: string,
+  flags: QualityFlag[],
+): string {
+  return `\n\nCorrection needed. Your previous title was: "${title}". Your previous description was: "${description}". These problems were found: ${problemLines(flags)}. Rewrite the title and description so every name, number and month appears in the chapter text or context lines; describe anything unclear in general terms; never refer to a person by a single-letter speaker label.`;
+}
+
+/** Trigger flags per segment sequence_order, for segments that have any. */
+function triggersBySegment(flags: QualityFlag[]): Map<number, QualityFlag[]> {
+  const bySegment = new Map<number, QualityFlag[]>();
+  for (const flag of retryTriggers(flags)) {
+    if (!('segment' in flag.where)) continue;
+    const list = bySegment.get(flag.where.segment) ?? [];
+    list.push(flag);
+    bySegment.set(flag.where.segment, list);
+  }
+  return bySegment;
+}
+
+/**
+ * The quality retry gate for step 3. Runs checkSegments once over the
+ * finished chapters and, for each chapter with a trigger flag, makes one more
+ * step-3 call with the same prompts plus a note naming the problems. The
+ * retry is re-checked and kept only if it has fewer trigger flags. A retry
+ * that throws or fails step 3's validation leaves the original in place:
+ * the meeting does not fail over an optional refinement. Never retries twice.
+ */
+async function retryFlaggedSegments(
+  callStructured: CallStructured,
+  meetingId: string,
+  segments: SegmentRow[],
+  prompts: string[],
+  utterances: Utterance[],
+  metadata: QualityMetadata,
+): Promise<SegmentRow[]> {
+  const check = (rows: SegmentRow[]): Map<number, QualityFlag[]> =>
+    triggersBySegment(checkSegments({ utterances, segments: rows, metadata }));
+  const flagged = check(segments);
+  const result = [...segments];
+  for (const order of [...flagged.keys()].sort((a, b) => a - b)) {
+    const flags = flagged.get(order);
+    const original = segments[order];
+    const userPrompt = prompts[order];
+    if (!flags || !original || original.sequence_order !== order || userPrompt === undefined) {
+      throw new Error(`invariant violation: no segment or prompt for sequence_order ${order}`);
+    }
+    const target = `segment:${order}`;
+    let candidate: SegmentRow;
+    try {
+      const raw = await callStructured({
+        systemPrompt: STEP_3_SYSTEM_PROMPT,
+        userPrompt:
+          userPrompt + buildStep3CorrectionNote(original.title, original.description, flags),
+        jsonSchema: step3JsonSchema,
+        maxTokens: STEP_3_MAX_TOKENS,
+      });
+      const parsed = parseStep3WithLengthDetail(raw);
+      candidate = { ...original, title: parsed.title, description: parsed.description };
+    } catch (err) {
+      logQualityRetry({
+        meetingId,
+        target,
+        flagsBefore: flags.length,
+        flagsAfter: 'failed',
+        kept: 'original',
+        error: describeLlmError(err, 'step3'),
+      });
+      continue;
+    }
+    const flagsAfter =
+      check(segments.map((s) => (s === original ? candidate : s))).get(order)?.length ?? 0;
+    const keepRetry = flagsAfter < flags.length;
+    if (keepRetry) result[order] = candidate;
+    logQualityRetry({
+      meetingId,
+      target,
+      flagsBefore: flags.length,
+      flagsAfter,
+      kept: keepRetry ? 'retry' : 'original',
+    });
+  }
+  return result;
 }
 
 /**
  * Runs the three LLM steps over a transcript and returns the segment rows.
  * Executive-session text is redacted first, so no LLM prompt and no segment
- * field sees it; the returned utterances are the redacted ones.
+ * field sees it; the returned utterances are the redacted ones. Chapters whose
+ * wording fails a grounding check against the redacted transcript and
+ * `metadata` get one regeneration (retryFlaggedSegments).
  */
 export async function segmentTranscript(
   callStructured: CallStructured,
   meetingId: string,
   rawUtterances: Utterance[],
+  metadata: QualityMetadata,
 ): Promise<{ segments: SegmentRow[]; executiveSessionUnclosed: boolean; utterances: Utterance[] }> {
   const redaction = redactExecutiveSessions(rawUtterances);
   const utterances = redaction.utterances;
@@ -547,13 +628,21 @@ export async function segmentTranscript(
     );
     ends = contiguousEnds(markers, lastEnd);
   }
-  const segments = await generateTitlesAndDescriptions(
+  const generated = await generateTitlesAndDescriptions(
     callStructured,
     meetingId,
     markers,
     ends,
     lines,
     utterances,
+  );
+  const segments = await retryFlaggedSegments(
+    callStructured,
+    meetingId,
+    generated.segments,
+    generated.prompts,
+    utterances,
+    metadata,
   );
   return { segments, executiveSessionUnclosed: redaction.unclosed, utterances };
 }
@@ -572,8 +661,14 @@ export async function runSegmentationOnce(deps: SegmentDeps): Promise<SegmentOut
   }
 
   try {
+    const metadata = await loadQualityMetadata(deps.supabase, meeting.id);
     const utterances = await downloadTranscript(deps.supabase, meeting.transcript_url);
-    const { segments } = await segmentTranscript(deps.callStructured, meeting.id, utterances);
+    const { segments } = await segmentTranscript(
+      deps.callStructured,
+      meeting.id,
+      utterances,
+      metadata,
+    );
 
     const { error: completeErr } = await deps.supabase.rpc('complete_segmentation', {
       p_meeting_id: meeting.id,

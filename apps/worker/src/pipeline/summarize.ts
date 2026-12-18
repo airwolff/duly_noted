@@ -3,17 +3,22 @@ import { ZodError } from 'zod';
 import type { Database } from '@duly-noted/db';
 import {
   buildSummaryUserPrompt,
+  checkSummary,
   SUMMARY_MAX_CHARS,
   SUMMARY_MIN_CHARS,
   summaryJsonSchema,
   summaryOutputSchema,
   SUMMARIZATION_SYSTEM_PROMPT,
+  type QualityFlag,
+  type QualityMetadata,
   type SummaryPromptInput,
   type SummaryPromptSegment,
 } from '@duly-noted/shared';
 import type { CallStructured } from './anthropic.js';
 import { failRun, type FailOutcome } from './fail.js';
 import { LengthBoundsError, parseWithLengthRetry } from './length-retry.js';
+import { loadBoardAndTownNames } from './meeting-metadata.js';
+import { describeLlmError, logQualityRetry, problemLines, retryTriggers } from './quality-retry.js';
 
 /**
  * Slice 4 summarization orchestrator. Picks up a meeting parked at
@@ -52,11 +57,6 @@ interface ClaimedSummarizingMeeting {
   youtube_id: string | null;
 }
 
-interface BoardLookupRow {
-  name: string;
-  towns: { name: string } | { name: string }[] | null;
-}
-
 async function claimSummarizingMeeting(
   supabase: SupabaseClient<Database>,
 ): Promise<ClaimedSummarizingMeeting | null> {
@@ -70,26 +70,6 @@ async function claimSummarizingMeeting(
     throw new Error('claim_summarizing_meeting RPC returned empty row in non-empty data array');
   }
   return row;
-}
-
-async function loadBoardAndTownNames(
-  supabase: SupabaseClient<Database>,
-  boardId: string,
-): Promise<{ boardName: string; townName: string }> {
-  const { data, error } = await supabase
-    .from('boards')
-    .select('name, towns(name)')
-    .eq('id', boardId)
-    .single();
-  if (error || !data) {
-    throw new Error(`board lookup failed for ${boardId}: ${error?.message ?? 'no data'}`);
-  }
-  const row = data as unknown as BoardLookupRow;
-  const town = Array.isArray(row.towns) ? row.towns[0] : row.towns;
-  if (!town) {
-    throw new Error(`board ${boardId} has no town`);
-  }
-  return { boardName: row.name, townName: town.name };
 }
 
 function parseSummaryWithLengthDetail(raw: unknown): { summary: string } {
@@ -118,43 +98,100 @@ function parseSummaryWithLengthDetail(raw: unknown): { summary: string } {
 async function loadSegments(
   supabase: SupabaseClient<Database>,
   meetingId: string,
-): Promise<SummaryPromptSegment[]> {
+): Promise<{ segments: SummaryPromptSegment[]; transcriptTexts: (string | null)[] }> {
   const { data, error } = await supabase
     .from('segments')
-    .select('sequence_order, marker_type, title, description, transcript_excerpt')
+    .select('sequence_order, marker_type, title, description, transcript_excerpt, transcript_text')
     .eq('meeting_id', meetingId)
     .order('sequence_order', { ascending: true });
   if (error) {
     throw new Error(`segments query failed for ${meetingId}: ${error.message}`);
   }
-  return (data ?? []).map((s) => ({
-    sequence_order: s.sequence_order,
-    marker_type: s.marker_type,
-    title: s.title,
-    description: s.description,
-    transcript_excerpt: s.transcript_excerpt,
-  }));
+  const rows = data ?? [];
+  return {
+    segments: rows.map((s) => ({
+      sequence_order: s.sequence_order,
+      marker_type: s.marker_type,
+      title: s.title,
+      description: s.description,
+      transcript_excerpt: s.transcript_excerpt,
+    })),
+    transcriptTexts: rows.map((s) => s.transcript_text),
+  };
 }
 
-/** One summary call with the length-retry loop. Pure of DB access, so scripts can reuse it. */
+/**
+ * What the summary is checked against. sourceText is the segments'
+ * transcript_text joined with newlines; meetingId is for the log line only.
+ */
+export interface SummaryGrounding {
+  sourceText: string;
+  metadata: QualityMetadata;
+  meetingId: string;
+}
+
+export function buildSummaryCorrectionNote(summary: string, flags: QualityFlag[]): string {
+  return `\n\nCorrection needed. Your previous summary was: "${summary}". These problems were found: ${problemLines(flags)}. Rewrite the summary so every name, number and month appears in the meeting metadata or segments above; describe anything unclear in general terms; never refer to a person by a single-letter speaker label.`;
+}
+
+/**
+ * One summary call with the length-retry loop. Pure of DB access, so scripts
+ * can reuse it. With `grounding`, a length-valid summary that fails a
+ * grounding check (RETRY_TRIGGER_CHECKS) gets one more call through the same
+ * correction-note path, and the retry is kept only if it has fewer trigger
+ * flags. A retry that throws or fails length validation leaves the original.
+ */
 export async function summarizeSegments(
   callStructured: CallStructured,
   input: SummaryPromptInput,
   label: string,
+  grounding?: SummaryGrounding,
 ): Promise<string> {
   const userPrompt = buildSummaryUserPrompt(input);
-  const parsed = await parseWithLengthRetry(
-    (correctionNote) =>
-      callStructured({
-        systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
-        userPrompt: userPrompt + correctionNote,
-        jsonSchema: summaryJsonSchema,
-        maxTokens: SUMMARY_MAX_OUTPUT_TOKENS,
-      }),
-    parseSummaryWithLengthDetail,
-    label,
-  );
-  return parsed.summary;
+  const call = (correctionNote: string): Promise<unknown> =>
+    callStructured({
+      systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
+      userPrompt: userPrompt + correctionNote,
+      jsonSchema: summaryJsonSchema,
+      maxTokens: SUMMARY_MAX_OUTPUT_TOKENS,
+    });
+  const parsed = await parseWithLengthRetry(call, parseSummaryWithLengthDetail, label);
+  if (!grounding) return parsed.summary;
+
+  const check = (summary: string): QualityFlag[] =>
+    retryTriggers(
+      checkSummary({ summary, sourceText: grounding.sourceText, metadata: grounding.metadata }),
+    );
+  const flags = check(parsed.summary);
+  if (flags.length === 0) return parsed.summary;
+
+  const target = 'summary';
+  let retried: string;
+  try {
+    retried = parseSummaryWithLengthDetail(
+      await call(buildSummaryCorrectionNote(parsed.summary, flags)),
+    ).summary;
+  } catch (err) {
+    logQualityRetry({
+      meetingId: grounding.meetingId,
+      target,
+      flagsBefore: flags.length,
+      flagsAfter: 'failed',
+      kept: 'original',
+      error: describeLlmError(err, 'summary'),
+    });
+    return parsed.summary;
+  }
+  const flagsAfter = check(retried).length;
+  const keepRetry = flagsAfter < flags.length;
+  logQualityRetry({
+    meetingId: grounding.meetingId,
+    target,
+    flagsBefore: flags.length,
+    flagsAfter,
+    kept: keepRetry ? 'retry' : 'original',
+  });
+  return keepRetry ? retried : parsed.summary;
 }
 
 export async function runSummarizationOnce(deps: SummarizeDeps): Promise<SummarizeOutcome> {
@@ -163,11 +200,28 @@ export async function runSummarizationOnce(deps: SummarizeDeps): Promise<Summari
 
   try {
     const { boardName, townName } = await loadBoardAndTownNames(deps.supabase, meeting.board_id);
-    const segments = await loadSegments(deps.supabase, meeting.id);
+    const { segments, transcriptTexts } = await loadSegments(deps.supabase, meeting.id);
 
     if (segments.length === 0) {
       throw new Error('summarizing row has no segments');
     }
+
+    // Rows written before transcript_text existed have none; checking the
+    // summary against a partial transcript would flag grounded names.
+    const sourceTexts = transcriptTexts.filter((t): t is string => t !== null);
+    const grounding: SummaryGrounding | undefined =
+      sourceTexts.length === transcriptTexts.length
+        ? {
+            sourceText: sourceTexts.join('\n'),
+            metadata: {
+              townName,
+              boardName,
+              meetingTitle: meeting.title,
+              meetingDate: meeting.meeting_date,
+            },
+            meetingId: meeting.id,
+          }
+        : undefined;
 
     const summary = await summarizeSegments(
       deps.callStructured,
@@ -179,6 +233,7 @@ export async function runSummarizationOnce(deps: SummarizeDeps): Promise<Summari
         segments,
       },
       `summary meeting_id=${meeting.id}`,
+      grounding,
     );
 
     const { error: completeErr } = await deps.supabase.rpc('complete_summarization', {
