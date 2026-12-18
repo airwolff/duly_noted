@@ -9,6 +9,7 @@ import {
   TITLE_MAX_LEN,
   buildTTokenInput,
   parseTTokenIndex,
+  redactExecutiveSessions,
   utteranceLine,
   step1JsonSchema,
   step1OutputSchema,
@@ -54,6 +55,19 @@ const CHUNK_MAX_CHARS = 24_000;
 
 const TRANSCRIPT_EXCERPT_MAX_LEN = 500;
 
+/** When step 1 puts two markers on one line, the type earliest here wins. */
+export const MARKER_PRIORITY: readonly MarkerType[] = [
+  'AGENDA_ITEM',
+  'PUBLIC_COMMENT',
+  'VOTE',
+  'DISCUSSION',
+  'PROCEDURE',
+];
+
+/** Lines shown to step 3 on each side of a chapter, labelled as not part of it. */
+export const STEP_3_CONTEXT_BEFORE = 3;
+export const STEP_3_CONTEXT_AFTER = 3;
+
 export type SegmentOutcome =
   | { kind: 'idle' }
   | { kind: 'segmented'; meetingId: string; segmentCount: number }
@@ -70,7 +84,7 @@ interface ClaimedSegmentingMeeting {
   duration_seconds: number | null;
 }
 
-interface SegmentRow {
+export interface SegmentRow {
   sequence_order: number;
   marker_type: MarkerType;
   title: string;
@@ -176,9 +190,32 @@ async function extractMarkers(
     throw new Error('step 1 produced zero markers across all chunks');
   }
   markers.sort((a, b) => tIndex(a.start_token) - tIndex(b.start_token));
-  return markers;
+  return dedupeMarkers(markers);
 }
 
+/**
+ * Keeps one marker per start token, choosing the type earliest in
+ * MARKER_PRIORITY. Input order is preserved, so sorted input stays sorted.
+ */
+export function dedupeMarkers(markers: Step1Marker[]): Step1Marker[] {
+  const byToken = new Map<string, Step1Marker>();
+  for (const marker of markers) {
+    const kept = byToken.get(marker.start_token);
+    if (
+      !kept ||
+      MARKER_PRIORITY.indexOf(marker.marker_type) < MARKER_PRIORITY.indexOf(kept.marker_type)
+    ) {
+      byToken.set(marker.start_token, marker);
+    }
+  }
+  return [...byToken.values()];
+}
+
+/**
+ * Each chapter ends on the line before the next one starts, so no transcript
+ * line falls between chapters. Step 2 runs only for the last chapter, which
+ * has no next start to end on.
+ */
 async function determineBoundaries(
   callStructured: CallStructured,
   markers: Step1Marker[],
@@ -186,45 +223,75 @@ async function determineBoundaries(
   lookup: number[],
 ): Promise<string[]> {
   const ends: string[] = [];
-  for (let i = 0; i < markers.length; i += 1) {
-    const marker = markers[i];
-    if (!marker) {
-      throw new Error('invariant violation: markers[i] undefined inside bounded loop');
+  for (let i = 0; i < markers.length - 1; i += 1) {
+    const next = markers[i + 1];
+    if (!next) {
+      throw new Error('invariant violation: markers[i + 1] undefined inside bounded loop');
     }
-    const startIdx = tIndex(marker.start_token);
-    const nextMarker = markers[i + 1];
-    const sliceEnd = nextMarker ? tIndex(nextMarker.start_token) : lines.length;
-    const segment = lines.slice(startIdx, sliceEnd).join('\n');
-    const userPrompt = `marker_type: ${marker.marker_type}\nstart_token: ${marker.start_token}\n\nTranscript:\n${segment}`;
-    const raw = await callStructured({
-      systemPrompt: STEP_2_SYSTEM_PROMPT,
-      userPrompt,
-      jsonSchema: step2JsonSchema,
-      maxTokens: STEP_2_MAX_TOKENS,
-    });
-    const parsed = step2OutputSchema.parse(raw);
-    const offending = validateTTokens([parsed.end_token], lookup);
-    if (offending.length > 0) {
-      throw new Error(`step 2 returned invalid T-token: ${parsed.end_token}`);
-    }
-    const endIdx = tIndex(parsed.end_token);
-    // The line just before the start means the model read the chapter as
-    // empty, which happens when the next marker follows immediately. Treat it
-    // as a one-line chapter rather than failing a meeting whose ASR is already
-    // paid for. Anything earlier is a real misread and still fails.
-    if (endIdx === startIdx - 1) {
-      console.warn(`step2-coerce start_token=${marker.start_token} end_token=${parsed.end_token}`);
-      ends.push(marker.start_token);
-      continue;
-    }
-    if (endIdx < startIdx) {
-      throw new Error(
-        `step 2 returned end_token ${parsed.end_token} before start_token ${marker.start_token}`,
-      );
-    }
-    ends.push(parsed.end_token);
+    ends.push(`[T${tIndex(next.start_token) - 1}]`);
   }
+  const last = markers[markers.length - 1];
+  if (!last) {
+    throw new Error('invariant violation: no markers to bound');
+  }
+  ends.push(await determineLastEnd(callStructured, last, lines, lookup));
   return ends;
+}
+
+async function determineLastEnd(
+  callStructured: CallStructured,
+  marker: Step1Marker,
+  lines: string[],
+  lookup: number[],
+): Promise<string> {
+  const startIdx = tIndex(marker.start_token);
+  const segment = lines.slice(startIdx).join('\n');
+  const userPrompt = `marker_type: ${marker.marker_type}\nstart_token: ${marker.start_token}\n\nTranscript:\n${segment}`;
+  const raw = await callStructured({
+    systemPrompt: STEP_2_SYSTEM_PROMPT,
+    userPrompt,
+    jsonSchema: step2JsonSchema,
+    maxTokens: STEP_2_MAX_TOKENS,
+  });
+  const parsed = step2OutputSchema.parse(raw);
+  const offending = validateTTokens([parsed.end_token], lookup);
+  if (offending.length > 0) {
+    throw new Error(`step 2 returned invalid T-token: ${parsed.end_token}`);
+  }
+  const endIdx = tIndex(parsed.end_token);
+  // The line just before the start means the model read the chapter as
+  // empty. Treat it as a one-line chapter rather than failing a meeting whose
+  // ASR is already paid for. Anything earlier is a real misread and still fails.
+  if (endIdx === startIdx - 1) {
+    console.warn(`step2-coerce start_token=${marker.start_token} end_token=${parsed.end_token}`);
+    return marker.start_token;
+  }
+  if (endIdx < startIdx) {
+    throw new Error(
+      `step 2 returned end_token ${parsed.end_token} before start_token ${marker.start_token}`,
+    );
+  }
+  return parsed.end_token;
+}
+
+function buildStep3UserPrompt(
+  markerType: MarkerType,
+  lines: string[],
+  startIdx: number,
+  endIdx: number,
+): string {
+  const before = lines.slice(Math.max(0, startIdx - STEP_3_CONTEXT_BEFORE), startIdx);
+  const chapter = lines.slice(startIdx, endIdx + 1);
+  const after = lines.slice(endIdx + 1, endIdx + 1 + STEP_3_CONTEXT_AFTER);
+  const parts = [`marker_type: ${markerType}`];
+  if (before.length > 0) {
+    parts.push(`Context before (not part of this chapter):\n${before.join('\n')}`);
+  }
+  parts.push(`Chapter text:\n${chapter.join('\n')}`);
+  if (after.length > 0) {
+    parts.push(`Context after (not part of this chapter):\n${after.join('\n')}`);
+  }
+  return parts.join('\n\n');
 }
 
 async function generateTitlesAndDescriptions(
@@ -248,7 +315,7 @@ async function generateTitlesAndDescriptions(
     const startIdx = tIndex(marker.start_token);
     const endIdx = tIndex(endToken);
     const chapterText = lines.slice(startIdx, endIdx + 1).join('\n');
-    const userPrompt = `marker_type: ${marker.marker_type}\n\nChapter text:\n${chapterText}`;
+    const userPrompt = buildStep3UserPrompt(marker.marker_type, lines, startIdx, endIdx);
     const parsed = await parseWithLengthRetry(
       (correctionNote) =>
         callStructured({
@@ -297,6 +364,40 @@ async function generateTitlesAndDescriptions(
   return segments;
 }
 
+/**
+ * Runs the three LLM steps over a transcript and returns the segment rows.
+ * Executive-session text is redacted first, so no LLM prompt and no segment
+ * field sees it; the returned utterances are the redacted ones.
+ */
+export async function segmentTranscript(
+  callStructured: CallStructured,
+  meetingId: string,
+  rawUtterances: Utterance[],
+): Promise<{ segments: SegmentRow[]; executiveSessionUnclosed: boolean; utterances: Utterance[] }> {
+  const redaction = redactExecutiveSessions(rawUtterances);
+  const utterances = redaction.utterances;
+  if (redaction.redactedCount > 0) {
+    console.log(
+      `exec-session-redacted meeting_id=${meetingId} utterances=${redaction.redactedCount} unclosed=${redaction.unclosed}`,
+    );
+  }
+
+  const tInput = buildTTokenInput(utterances);
+  const lines = tInput.text.split('\n');
+
+  const markers = await extractMarkers(callStructured, tInput.text, tInput.lookup);
+  const ends = await determineBoundaries(callStructured, markers, lines, tInput.lookup);
+  const segments = await generateTitlesAndDescriptions(
+    callStructured,
+    meetingId,
+    markers,
+    ends,
+    lines,
+    utterances,
+  );
+  return { segments, executiveSessionUnclosed: redaction.unclosed, utterances };
+}
+
 export async function runSegmentationOnce(deps: SegmentDeps): Promise<SegmentOutcome> {
   const meeting = await claimSegmentingMeeting(deps.supabase);
   if (!meeting) return { kind: 'idle' };
@@ -312,19 +413,7 @@ export async function runSegmentationOnce(deps: SegmentDeps): Promise<SegmentOut
 
   try {
     const utterances = await downloadTranscript(deps.supabase, meeting.transcript_url);
-    const tInput = buildTTokenInput(utterances);
-    const lines = tInput.text.split('\n');
-
-    const markers = await extractMarkers(deps.callStructured, tInput.text, tInput.lookup);
-    const ends = await determineBoundaries(deps.callStructured, markers, lines, tInput.lookup);
-    const segments = await generateTitlesAndDescriptions(
-      deps.callStructured,
-      meeting.id,
-      markers,
-      ends,
-      lines,
-      utterances,
-    );
+    const { segments } = await segmentTranscript(deps.callStructured, meeting.id, utterances);
 
     const { error: completeErr } = await deps.supabase.rpc('complete_segmentation', {
       p_meeting_id: meeting.id,
