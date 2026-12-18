@@ -19,3 +19,5 @@ export {
 export type { Step1Marker } from './schemas.js';
 
 export { STEP_1_SYSTEM_PROMPT, STEP_2_SYSTEM_PROMPT, STEP_3_SYSTEM_PROMPT } from './prompts.js';
+
+export { EXECUTIVE_SESSION_PLACEHOLDER, redactExecutiveSessions } from './executive-session.js';
