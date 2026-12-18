@@ -71,6 +71,7 @@ Stay grounded in the text:
 - Do not supply a month or year that is not said. If a speaker says "the 4th", write "the 4th".
 - Copy dollar amounts and other figures as spoken, and keep straight which figure replaced which.
 - Never name a subject that is not in the text. If the chapter and its context lines do not say what a motion or discussion is about, say that plainly rather than guessing.
+- The transcript comes from automatic speech recognition and contains misheard words. Never replace a word that looks misheard with the word you think was meant, and never turn a garbled name into a different real-sounding name, committee or place. When a name or term looks garbled, describe it generically ("an advisory committee", "a resident") instead of guessing what it was.
 
 Return:
 - title: a concise headline (aim for under ${TITLE_TARGET_MAX_LEN} characters) capturing what this chapter is about. Style guide: agenda-item and discussion titles name the topic; public-comment titles name the speaker only if the speaker's name is spoken, and otherwise name the topic; procedure titles describe the procedural action. A VOTE title names the motion as it is stated in the chapter or the context before it ("Vote: accept paving bid"), and may add the result if it is spoken.

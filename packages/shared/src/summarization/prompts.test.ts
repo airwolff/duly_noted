@@ -52,6 +52,16 @@ describe('SUMMARIZATION_SYSTEM_PROMPT', () => {
     );
   });
 
+  it('never corrects a misheard word, and describes a garbled one generically', () => {
+    expect(SUMMARIZATION_SYSTEM_PROMPT).toContain(
+      'The transcript comes from automatic speech recognition and contains misheard words.',
+    );
+    expect(SUMMARIZATION_SYSTEM_PROMPT).toContain(
+      'Never replace a word that looks misheard with the word you think was meant',
+    );
+    expect(SUMMARIZATION_SYSTEM_PROMPT).toContain('describe it generically');
+  });
+
   it('asks in words, a unit the model can approximate, not characters', () => {
     // A character target is not an instruction a model can follow: asking for
     // 1200-1800 chars produced 2646. Words track much better.

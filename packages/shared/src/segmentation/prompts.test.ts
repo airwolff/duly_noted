@@ -31,6 +31,9 @@ describe('STEP_3_SYSTEM_PROMPT', () => {
     'Do not supply a month or year that is not said',
     'A VOTE title names the motion',
     'context lines are not part of the chapter',
+    'The transcript comes from automatic speech recognition and contains misheard words.',
+    'Never replace a word that looks misheard with the word you think was meant',
+    'describe it generically',
   ])('contains the rule %j', (phrase) => {
     expect(STEP_3_SYSTEM_PROMPT).toContain(phrase);
   });

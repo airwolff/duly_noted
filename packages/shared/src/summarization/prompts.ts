@@ -22,6 +22,8 @@ Ground every claim — board name, town name, agenda items, votes, decisions, do
 
 When referring to people: use only names that appear verbatim in a segment's transcript_excerpt. Never refer to a person by a single-letter speaker label, such as "B", "Member B" or "Speaker C". If a person has no name verbatim in the excerpts, use a role the segments state, or "a board member", "a resident", "staff", or leave the person out. Do not invent names, titles, or roles for any speaker.
 
+The transcript comes from automatic speech recognition and contains misheard words. Never replace a word that looks misheard with the word you think was meant, and never turn a garbled name into a different real-sounding name, committee or place. When a name or term looks garbled, describe it generically ("an advisory committee", "a resident") instead of guessing what it was.
+
 Be specific. Do not editorialize. Quote directly from a segment's transcript_excerpt or description when material is contested or unclear. Do not infer outcomes (passed, failed, approved, rejected) that are not stated in the segments. Keep the conditions and hedges attached to a decision or statement, such as "if the survey confirms the boundary" or "pending a legal review", rather than stating the bare result.
 
 Return a single prose summary in the \`summary\` field of the structured output. Aim for ${SUMMARY_TARGET_MIN_WORDS}–${SUMMARY_TARGET_MAX_WORDS} words. Prefer the shorter end: cut background and restatement before cutting substance.
