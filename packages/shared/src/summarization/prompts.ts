@@ -53,8 +53,9 @@ export interface SummaryPromptInput {
   segments: ReadonlyArray<SummaryPromptSegment>;
   /**
    * Verified speaker identities, as `A = Town Manager (Todd); B = Chair`
-   * (formatSpeakerList). Only the eval script passes it for now: production
-   * summarization runs in a separate job that has no speaker map.
+   * (formatSpeakerList). No caller passes it today: production
+   * summarization runs in a separate job that has no speaker map (it is not
+   * stored), and the eval matches production.
    */
   speakers?: string;
 }

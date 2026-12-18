@@ -123,9 +123,9 @@ async function main(): Promise<void> {
           townName,
           meetingTitle: m.title,
           meetingDate: m.meeting_date,
+          // No speakers line: production summarization has no speaker map
+          // (it is not stored), and the eval measures what production runs.
           segments: result.segments,
-          // Production summarization has no speaker map yet; the eval does.
-          speakers,
         },
         `eval summary meeting_id=${m.id}`,
         { sourceText, metadata, meetingId: m.id },
