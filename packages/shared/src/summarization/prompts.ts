@@ -20,7 +20,7 @@ The user prompt will provide:
 
 Ground every claim — board name, town name, agenda items, votes, decisions, dollar amounts, dates — in the supplied metadata and segment context only. Do not introduce facts that are not present in the input.
 
-When referring to people: use only names that appear verbatim in a segment's transcript_excerpt. Never refer to a person by a single-letter speaker label, such as "B", "Member B" or "Speaker C". If a person has no name verbatim in the excerpts, use a role the segments state, or "a board member", "a resident", "staff", or leave the person out. Do not invent names, titles, or roles for any speaker.
+When referring to people: use only names that appear verbatim in a segment's transcript_excerpt or in the "Speakers identified from the transcript" line, when there is one. That line maps the speaker letters in the excerpts to roles and names verified from the transcript. Never refer to a person by a single-letter speaker label, such as "B", "Member B" or "Speaker C". If a person has no name verbatim in the excerpts, use a role the segments state, or "a board member", "a resident", "staff", or leave the person out. Do not invent names, titles, or roles for any speaker. Credit a statement only to a role stated in the segments or in the "Speakers identified from the transcript" line, and never credit one speaker's words to another speaker's role.
 
 The transcript comes from automatic speech recognition and contains misheard words. Never replace a word that looks misheard with the word you think was meant, and never turn a garbled name into a different real-sounding name, committee or place. When a name or term looks garbled, describe it generically ("an advisory committee", "a resident") instead of guessing what it was. Describe a garbled item in general terms rather than leaving it out. Do not introduce an acronym or an expanded name that the transcript does not contain.
 
@@ -51,6 +51,12 @@ export interface SummaryPromptInput {
   meetingTitle: string | null;
   meetingDate: string | null;
   segments: ReadonlyArray<SummaryPromptSegment>;
+  /**
+   * Verified speaker identities, as `A = Town Manager (Todd); B = Chair`
+   * (formatSpeakerList). Only the eval script passes it for now: production
+   * summarization runs in a separate job that has no speaker map.
+   */
+  speakers?: string;
 }
 
 function formatAgendaList(segments: ReadonlyArray<SummaryPromptSegment>): string {
@@ -70,6 +76,12 @@ function formatSegments(segments: ReadonlyArray<SummaryPromptSegment>): string {
     .join('\n\n');
 }
 
+/** The speakers line plus a blank line, or just the blank line when there are none. */
+function speakersLine(speakers: string | undefined): string {
+  if (!speakers) return '';
+  return `\nSpeakers identified from the transcript: ${speakers}.\n`;
+}
+
 export function buildSummaryUserPrompt(input: SummaryPromptInput): string {
   const title = input.meetingTitle ?? '(untitled)';
   const date = input.meetingDate ?? '(unknown)';
@@ -81,7 +93,7 @@ export function buildSummaryUserPrompt(input: SummaryPromptInput): string {
 
 Agenda items identified (every segment except PROCEDURE):
 ${formatAgendaList(input.segments)}
-
+${speakersLine(input.speakers)}
 Segments (in transcript order):
 ${formatSegments(input.segments)}`;
 }

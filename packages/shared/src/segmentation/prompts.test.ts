@@ -61,4 +61,17 @@ describe('STEP_3_SYSTEM_PROMPT', () => {
       'The chapter text below is bounded by [T{n}] tokens marking its start and end.',
     );
   });
+
+  it('trusts a parenthesised identity and never guesses one', () => {
+    expect(STEP_3_SYSTEM_PROMPT).toContain(
+      'A role or name in parentheses after a speaker letter has been verified from the transcript.',
+    );
+    expect(STEP_3_SYSTEM_PROMPT).toContain('[T12] B (Town Manager, Todd): text');
+    expect(STEP_3_SYSTEM_PROMPT).toContain(
+      'When a speaker letter has no role or name in parentheses, do not guess who the speaker is',
+    );
+    expect(STEP_3_SYSTEM_PROMPT).toContain(
+      "Never credit one speaker's words to another speaker's role.",
+    );
+  });
 });

@@ -119,6 +119,12 @@ describe('SUMMARIZATION_SYSTEM_PROMPT', () => {
     );
   });
 
+  it('credits statements only to stated roles', () => {
+    expect(SUMMARIZATION_SYSTEM_PROMPT).toContain(
+      'Credit a statement only to a role stated in the segments or in the "Speakers identified from the transcript" line',
+    );
+  });
+
   it('forbids editorializing and inferring outcomes', () => {
     expect(SUMMARIZATION_SYSTEM_PROMPT).toContain('Do not editorialize');
     expect(SUMMARIZATION_SYSTEM_PROMPT).toContain('Do not infer outcomes');
@@ -152,6 +158,34 @@ describe('buildSummaryUserPrompt', () => {
     const voteIdx = prompt.indexOf('[3] VOTE');
     expect(sidewalkIdx).toBeGreaterThan(0);
     expect(voteIdx).toBeGreaterThan(sidewalkIdx);
+  });
+
+  it('renders the identified speakers above the segments when given', () => {
+    const prompt = buildSummaryUserPrompt({
+      boardName: 'Board',
+      townName: 'Town',
+      meetingTitle: null,
+      meetingDate: null,
+      segments: fixtureSegments,
+      speakers: 'A = Town Manager (Todd); B = Chair',
+    });
+    const line = 'Speakers identified from the transcript: A = Town Manager (Todd); B = Chair.';
+    expect(prompt).toContain(`\n${line}\n`);
+    expect(prompt.indexOf(line)).toBeLessThan(prompt.indexOf('Segments (in transcript order):'));
+  });
+
+  it('renders no speakers line without speakers', () => {
+    for (const speakers of [undefined, '']) {
+      const prompt = buildSummaryUserPrompt({
+        boardName: 'Board',
+        townName: 'Town',
+        meetingTitle: null,
+        meetingDate: null,
+        segments: fixtureSegments,
+        ...(speakers === undefined ? {} : { speakers }),
+      });
+      expect(prompt).not.toContain('Speakers identified');
+    }
   });
 
   it('handles missing meeting title and date', () => {

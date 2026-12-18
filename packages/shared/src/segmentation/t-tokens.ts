@@ -35,19 +35,47 @@ export function parseTTokenIndex(token: string): number | null {
   return Number.isInteger(idx) ? idx : null;
 }
 
+/** Who a diarization label is, as verified from the transcript (speaker-map.ts). */
+export interface SpeakerIdentity {
+  role: string | null;
+  name: string | null;
+}
+
+/**
+ * Verified identities keyed by speaker letter. Defined here, not in
+ * speaker-map.ts, so this module keeps no imports: Deno loads it by relative
+ * path (transcript/spans.ts), and speaker-map.ts depends on zod.
+ */
+export type SpeakerMap = Record<string, SpeakerIdentity>;
+
+/** `Town Manager, Todd`, `Town Manager` or `Todd`; null when neither is known. */
+export function speakerIdentityText(identity: SpeakerIdentity | undefined): string | null {
+  if (!identity) return null;
+  const parts = [identity.role, identity.name].filter((p): p is string => p !== null);
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
 /**
  * Inject `[T0]`, `[T1]`, ... ahead of each utterance text. The speaker label
  * (when present) is included so the LLM can identify public-comment vs
- * board-member voices for marker classification.
+ * board-member voices for marker classification. With a speaker map, a
+ * verified identity follows the letter: `[T12] A (Town Manager, Todd): text`.
  */
-export function buildTTokenInput(utterances: Utterance[]): TTokenInput {
+export function buildTTokenInput(utterances: Utterance[], speakerMap?: SpeakerMap): TTokenInput {
   const parts: string[] = [];
   const lookup: number[] = [];
   for (let i = 0; i < utterances.length; i += 1) {
     const u = utterances[i];
     if (!u) continue;
     lookup.push(u.start);
-    const speaker = u.speaker ? `${u.speaker}: ` : '';
+    let speaker = '';
+    if (u.speaker) {
+      const identity =
+        speakerMap && Object.hasOwn(speakerMap, u.speaker)
+          ? speakerIdentityText(speakerMap[u.speaker])
+          : null;
+      speaker = identity ? `${u.speaker} (${identity}): ` : `${u.speaker}: `;
+    }
     parts.push(`[T${i}] ${speaker}${u.text}`);
   }
   return { text: parts.join('\n'), lookup };

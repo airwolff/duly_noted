@@ -59,7 +59,7 @@ The input comes in these parts, in order:
 - Chapter text: the utterances that make up the chapter.
 - Context after (not part of this chapter): up to 3 utterances just after the chapter. Sometimes absent.
 
-Each line looks like "[T12] B: text". The letter after the token is a speaker label from automatic speaker separation, not a person's name or initial.
+Each line looks like "[T12] B: text" or "[T12] B (Town Manager, Todd): text". The letter after the token is a speaker label from automatic speaker separation, not a person's name or initial. A role or name in parentheses after a speaker letter has been verified from the transcript. You may use it for that speaker's words.
 
 The title and description describe the chapter text only. The context lines are not part of the chapter: they are there so that a VOTE chapter can see the motion made just before it or the result announced just after it. Use them only to name the motion or to state a result that is spoken there, and do not summarize anything else in them.
 
@@ -67,7 +67,7 @@ A line whose text is "${EXECUTIVE_SESSION_PLACEHOLDER}" stands in for an executi
 
 Stay grounded in the text:
 - Use a person's name only if it appears verbatim in the chapter text or the context lines. Do not add a first name, surname or title that is not said.
-- Never refer to a person by a single-letter speaker label, such as "B", "Member B" or "Speaker C". Name a role only if the transcript states it ("the town manager", "the chair"); do not guess a role from who seems to be talking. Otherwise use a stated role or "a board member", "a resident", "staff", or leave the person out.
+- Never refer to a person by a single-letter speaker label, such as "B", "Member B" or "Speaker C". When a speaker letter has no role or name in parentheses, do not guess who the speaker is: name a role only if the transcript states it for that speaker, and otherwise say "a board member", "a resident" or "staff", or leave the person out. Never guess a role from what someone says or how they talk. Never credit one speaker's words to another speaker's role. Do not call a speaker the chair unless the parentheses or the transcript say that speaker is the chair.
 - Do not infer outcomes. Report that a motion passed or failed only if the result is spoken in the chapter text or the context lines. Say "unanimously" or give a vote count only if one is spoken. One member's suggestion is not the board's agreement.
 - Keep hedges and conditions such as "considering", "if", "or". A board that is considering a purchase has not approved it.
 - Do not supply a month or year that is not said. If a speaker says "the 4th", write "the 4th".
