@@ -5,6 +5,22 @@ export { buildTTokenInput, parseTTokenIndex, validateTTokens } from './t-tokens.
 export type { Utterance } from './t-tokens.js';
 
 export {
+  CALL_ON_CUE,
+  CALL_ON_FILLERS,
+  CALL_ON_LEAD_INS,
+  CALL_ON_REJECT,
+  READ_ALOUD_CUE,
+  SELF_ID_CUE,
+  SPEAKER_EVIDENCE_WINDOW,
+  SPEAKER_MAP_SYSTEM_PROMPT,
+  formatSpeakerList,
+  speakerMapJsonSchema,
+  speakerMapOutputSchema,
+  verifySpeakerMap,
+} from './speaker-map.js';
+export type { SpeakerIdentity, SpeakerMap, SpeakerMapOutput } from './speaker-map.js';
+
+export {
   TITLE_MAX_LEN,
   DESCRIPTION_MAX_LEN,
   TITLE_TARGET_MAX_LEN,

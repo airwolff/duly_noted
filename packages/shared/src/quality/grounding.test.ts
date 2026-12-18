@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HIGH_NUMBER_MIN_DIGITS,
   buildHaystack,
   checkBareSpeakerLabels,
   checkUngroundedTerms,
@@ -189,11 +190,44 @@ describe('checkUngroundedTerms tuning (baseline false positives)', () => {
     ];
     expect(run(text, transcript, transcript)).toEqual([]);
   });
-  it('rates a number that is not in the transcript as warn, not high (3b7a0e53)', () => {
-    const flags = run('increase the appropriation to $740,490', ['from $739.90 to $740.490']);
+  it('rates a long missing number high (3b7a0e53 rebuilt figure)', () => {
+    const flags = run('amended from $739,490 to $740.490', ['from $739.90 to $740.490']);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]?.severity).toBe('high');
+    expect(flags[0]?.detail).toContain('"739490"');
+  });
+  it('keeps a short missing number at warn', () => {
+    const flags = run('a fee of $95', ['a fee of ninety-five dollars']);
     expect(flags).toHaveLength(1);
     expect(flags[0]?.severity).toBe('warn');
-    expect(flags[0]?.detail).toContain('"740490"');
+  });
+  it('rates a missing number high from HIGH_NUMBER_MIN_DIGITS digits, separators stripped', () => {
+    expect(HIGH_NUMBER_MIN_DIGITS).toBe(5);
+    const severity = (text: string) => run(text, ['nothing numeric here'])[0]?.severity;
+    expect(severity('a credit of $1,739')).toBe('warn');
+    expect(severity('a credit of $17.39')).toBe('warn');
+    expect(severity('a credit of $12,345')).toBe('high');
+    expect(severity('a credit of $173.95')).toBe('warn');
+  });
+  it('leaves two-digit cents out of the severity count', () => {
+    const severity = (text: string) => run(text, ['nothing numeric here'])[0]?.severity;
+    expect(severity('a refund of $173.95')).toBe('warn');
+    expect(severity('a credit of $9,277.50')).toBe('warn');
+    expect(severity('a land value of $248,200')).toBe('high');
+    // Not cents: three digits after the point count in full.
+    expect(severity('an appropriation of $740.490')).toBe('high');
+  });
+  it('matches a long number whose digits agree when only the punctuation differs', () => {
+    expect(run('increase the appropriation to $740,490', ['to $740.490 to reflect'])).toEqual([]);
+  });
+  it('still flags a rebuilt figure whose digits differ', () => {
+    const flags = run('amended from $739,490', ['from $739.90 to $740.490']);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]?.severity).toBe('high');
+  });
+  it('does not conflate short numbers that differ only by punctuation', () => {
+    expect(run('a rate of 1.5', ['a rate of 15'])).toHaveLength(1);
+    expect(run('a rate of 15', ['a rate of 1.5'])).toHaveLength(1);
   });
 });
 

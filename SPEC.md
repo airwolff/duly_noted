@@ -296,10 +296,22 @@ The page doesn't say which rule covers the response bytes of a download the work
 **Method.** Three-step LLM pipeline adapted from Oberoi's March 2024 baseline (citymeetings.nyc).
 
 - **Step 1 — marker extraction.** Sequential transcript chunks (~8K tokens each) processed independently. LLM identifies start markers of one of the five marker types defined below, returning the T-token of the first sentence of each.
-- **Step 2 — chapter boundary determination.** Per marker, LLM is given the marker plus the transcript portion from that marker to the next. Returns the T-token of the chapter's last sentence.
-- **Step 3 — title and description generation.** Per chapter, LLM produces a marker-type-conditioned title and a 1–2 sentence description.
+- **Step 2 — chapter boundary determination.** Chapters are contiguous: each ends where the next begins, so step 2 runs only for the last chapter, whose end has no following marker. The LLM is given that marker plus the transcript to the end and returns the T-token of the chapter's last sentence. Gaps between segments used to hold motions and vote results (audit 2026-12-18).
+- **Step 3 — title and description generation.** Per chapter, LLM produces a marker-type-conditioned title and a 1–2 sentence description. It also sees `STEP_3_CONTEXT_BEFORE` and `STEP_3_CONTEXT_AFTER` (3 each) transcript lines around the chapter, labelled as not part of it.
 
-Single-pass per chunk, per marker, per chapter — no multi-LLM consensus, no retry on schema-valid output. Multi-LLM consensus and claim grounding are explicit v2 deferrals (CLAUDE.md §7).
+Single-pass per chunk, per marker, per chapter, with no multi-LLM consensus. Multi-LLM consensus and claim grounding are explicit v2 deferrals (CLAUDE.md §7). The pipeline retries schema-valid output in one case only: the retry gate below (ADR 0014, amendment 2026-12-18).
+
+**Speaker map.** Before step 1, one LLM call over the whole transcript proposes identities for diarization letters, each with quoted evidence. Code (`verifySpeakerMap`, `packages/shared/src/segmentation/speaker-map.ts`) accepts an identity only from a self-introduction or from a call-on immediately followed by that speaker; a wrong identity is worse than a bare letter. Verified identities appear only in the prompt lines ("A (Town Manager):"). The published `transcript_text` and `transcript_excerpt` stay letter-labelled. A failed call falls back to no identities. This is not multi-LLM consensus: it answers a different question, and the checking is done in code.
+
+**Executive-session redaction.** Executive-session utterances are replaced with a placeholder before any LLM call (logged as `exec-session-redacted`).
+
+**Marker de-duplication.** When step 1 puts two markers on one line, the type earliest in `MARKER_PRIORITY` wins (`AGENDA_ITEM`, `PUBLIC_COMMENT`, `VOTE`, `DISCUSSION`, `PROCEDURE`).
+
+**Re-split.** A chapter longer than `LONG_CHAPTER_SECONDS` (1800) gets one extra step-1 call over its own span, returning `DISCUSSION` markers only. If that call fails, the original chapter is kept.
+
+**Vote-result shift.** Deterministic. When the ASR merges a vote result with the next item's opening, the non-`VOTE` marker after a `VOTE` moves one utterance later so the result stays with its vote. It tests `VOTE_RESULT_PATTERN` on the first 300 characters (`VOTE_RESULT_SCAN_CHARS`) of the utterance.
+
+**Quality checks and retry gate.** After step 3 and after the summary (Stage 6), deterministic checks (`packages/shared/src/quality/`) flag ungrounded terms, bare speaker labels and structural problems. A chapter or summary with a `high` `ungrounded-term` flag or a `bare-speaker-label` flag is regenerated once with the problems named, and the retry is kept only if it has fewer trigger flags (logged as `quality-retry`). Structural flags do not trigger a retry. Grounding: a number missing from the source is `high` when its integer part (cents excluded) has 5 or more digits and `warn` when shorter; long numbers are matched by digits only. This reverses ADR 0014's original "no retry on schema-valid output"; see the amendment for why.
 
 **Methodology note.** Oberoi's current (post-summer 2024) production approach is operator section-marking + AI sub-marker extraction, requiring a custom review UI. The three-step automated pipeline used here is Oberoi's earlier (March 2024) baseline, which he acknowledged as overfit to NYC City Council meetings. Small-town selectboard meetings are structurally simpler and more agenda-predictable; the automated baseline is sufficient for v1. The operator section-marking approach supersedes this when the slice that builds the operator review UI lands.
 
@@ -331,13 +343,18 @@ Single-pass per chunk, per marker, per chapter — no multi-LLM consensus, no re
 **Failure modes.**
 
 - LLM returns a T-token not in the lookup table: Zod validator rejects, worker writes `status = 'failed'`, `last_error` captures the offending token, manual reset required.
-- Step 2 returns an end token one line before the chapter's start (the model read the chapter as empty, usually because the next marker follows at once): the chapter becomes one line long, logged as `step2-coerce`. An end token any earlier fails the row.
+- Step 2 (last chapter only) returns an end token one line before the chapter's start (the model read the chapter as empty): the chapter becomes one line long, logged as `step2-coerce`. An end token any earlier fails the row.
 - A chapter whose utterance timestamps round to `end_time_seconds <= start_time_seconds`: the end becomes `start_time_seconds + 1`, logged as `segment-coerce`. Both patches keep a meeting whose ASR is already paid for instead of failing it on a rounding edge.
 - Step 3 title or description outside its length bounds: one correction retry with the rejection fed back to the model (`parseWithLengthRetry`, as in Stage 6), then the row fails with the actual length in `last_error`.
 - Anthropic stops with `refusal` or `max_tokens`: the row fails with `last_error` `anthropic refusal (category=…): …` or `anthropic response truncated at max_tokens=N`, not a JSON parse error.
 - Anthropic API timeout, 429, or 5xx: worker retries up to 3× with exponential backoff (1s, 4s, 16s), then fails the row. When the error response carries `retry-after-ms` or `retry-after` (seconds or an HTTP date), the worker waits that long instead, capped at 60 seconds.
 - Empty `utterances[]` array in the transcript artifact: worker fails the row at pickup before any LLM call.
 - Step 1 returns zero markers for a chunk: that chunk produces no chapters (acceptable; not a failure).
+- Speaker-map call fails or its output fails validation: no identities, logged as `speaker-map-failed`; the meeting continues with letter labels.
+- Re-split call fails: the original long chapter is kept, logged as `step1-resplit-failed`.
+- Quality retry throws or fails validation: the original output is kept (`quality-retry ... flags_after=failed kept=original`).
+
+**Cost change 2026-12-18 (not yet measured).** Step 2 drops from N calls to 1 per meeting, and step 3's input grows by 6 context lines per chapter. Added calls: one speaker-map call per meeting (a full-transcript read), re-split calls only for chapters over 30 minutes, and retries only for flagged chapters and summaries. The net effect on cost is not yet measured. The eval runs cost about $2.50 for 5.69 meeting-hours before the speaker map, re-split and retry gate were added; the next production re-run should measure the real figure. The figures below predate these changes and are kept as the last measurement.
 
 **Cost expectation at v1 scale.** Lincolnville Select Board ~24 meetings/year × ~2 hr/meeting. Per-meeting estimate: ~100K input + ~15K output tokens across all three passes (after Opus 4.7 tokenizer inflation) ≈ $1.20/meeting ≈ ~$29/year. **Measured 2026-12-14**, the first meeting with adaptive thinking on (`17ca2eb0`, 88 min, 27 segments): **$0.64** in Anthropic charges for segmentation and summary together, about $0.44 per meeting-hour. That is under the token estimate, thinking included. The earlier $0.50–2 estimate for thinking alone is superseded. At ~48 meeting-hours a year: ~$21/year. Bounded.
 
@@ -355,7 +372,7 @@ The summary input is segments-only at v1 — the handler does not open `transcri
 
 **Hallucination guardrails.** Three layers, in priority order:
 
-1. **Entity grounding (Oberoi pattern, adapted).** The system prompt enumerates the meeting's known entities — board name, town name, meeting title, meeting date, agenda item titles parsed from `AGENDA_ITEM` segments — and instructs the LLM to ground all claims (votes, decisions, dollar amounts, dates) in the supplied segment context only. Person-name handling is stricter at v1: the prompt instructs the LLM to use only names that appear verbatim in a segment's `transcript_excerpt`, preserve AssemblyAI diarization labels (e.g. "Speaker A") unchanged when no name is given, and never invent positions or titles for any speaker. The full Oberoi metadata-grounding pattern (KB `kb_hallucination-mitigation-summarization` C2/C3) requires a separate speaker-identification pre-pass mapping diarization labels to a board-member roster — the v1 deviation lives because Slice 3 has no such pre-pass and the `boards` table has no member roster (see Backlog B6).
+1. **Entity grounding (Oberoi pattern, adapted).** The system prompt enumerates the meeting's known entities — board name, town name, meeting title, meeting date, agenda item titles parsed from `AGENDA_ITEM` segments — and instructs the LLM to ground all claims (votes, decisions, dollar amounts, dates) in the supplied segment context only. Person-name handling is stricter at v1: the prompt instructs the LLM to use only names that appear verbatim in a segment's `transcript_excerpt`, never write a bare diarization label ("Speaker A", "A") as a person in the summary (a flagged `bare-speaker-label` triggers the retry gate), and never invent positions or titles for any speaker. Identities come only from the verified speaker map (Stage 4), which is built without a board roster; the full Oberoi pattern (KB `kb_hallucination-mitigation-summarization` C2/C3) with a roster remains Backlog B6. In production the summary does not receive speaker identities, because the map is not stored; identities reach the summary only through the chapter titles and descriptions that step 3 wrote with them.
 2. **Schema enforcement.** Anthropic structured outputs constrain the response shape; Zod validates the parsed object before any DB write.
 3. **Length bounds.** Zod-enforced (not in the JSON schema, since `minLength`/`maxLength` are not supported by Anthropic's structured outputs). Summary length must fall within configured min/max — out-of-bounds output triggers retry per the failure modes below, and on persistent failure the row goes to `status = 'failed'`.
 
@@ -393,7 +410,7 @@ The user-facing transition advanced by this stage is `summarizing → embedding`
 - Empty `segments` array at pickup: worker fails the row before any LLM call. Should not occur post-Slice-3 (segmenting writes ≥1 segment or fails the row); guarded defensively because the LLM call without context produces meaningless output.
 - Successful call but model-flagged refusal (rare): worker fails the row with `last_error` capturing the refusal reason.
 
-**Cost expectation at v1 scale.** ~24 meetings/year × 1 call/meeting. Per-meeting estimate: ~10K input tokens (segment list with excerpts; well below transcript size) + ~500 output tokens (one prose summary) after tokenizer inflation ≈ $0.06/meeting ≈ ~$1.50/year. Negligible. The 2026-12-14 measurement covers this call and segmentation together: see Stage 4's cost note.
+**Cost expectation at v1 scale.** ~24 meetings/year × 1 call/meeting. Per-meeting estimate: ~10K input tokens (segment list with excerpts; well below transcript size) + ~500 output tokens (one prose summary) after tokenizer inflation ≈ $0.06/meeting ≈ ~$1.50/year. Negligible. The 2026-12-14 measurement covers this call and segmentation together: see Stage 4's cost note. A flagged summary is regenerated once (Stage 4, quality checks and retry gate), so a flagged meeting makes a second call of the same size.
 
 **Locked decisions.** No new ADRs required at Slice 4. Stage 6 reuses Stage 4's locked decisions on model choice (ADR 0014), structured outputs surface (ADR 0018), and overall LLM-call discipline. The "v1 auto-advance with no operator gate" stance is a SPEC-level closure of an open item, not an ADR — if that stance becomes contested when Backlog B4 reopens, an ADR captures the resolution then.
 

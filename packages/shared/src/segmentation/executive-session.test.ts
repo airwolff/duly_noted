@@ -171,6 +171,160 @@ describe('redactExecutiveSessions', () => {
     expect(r.unclosed).toBe(true);
   });
 
+  describe('announced or conditional returns are not exits', () => {
+    function withTrap(entry: string[], trap: string): Utterance[] {
+      return u([
+        ...entry,
+        'Second.',
+        'All in favor?',
+        'Aye.',
+        'First private line about the confidential matter.',
+        trap,
+        'Second private line about the confidential matter.',
+        'We are back in open session.',
+        'Public business resumes.',
+      ]);
+    }
+
+    it('does not end redaction at "no action will be taken coming out of executive session"', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        'No action will be taken coming out of executive session.',
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+      expect(r.utterances[7]).toEqual(input[7]);
+      expect(r.utterances[8]).toEqual(input[8]);
+    });
+
+    it('does not end redaction at "we\'ll return to regular session after this"', () => {
+      const r = redactExecutiveSessions(
+        withTrap(
+          ['I move we enter executive session to discuss a property matter.'],
+          "Okay, we'll return to regular session after this.",
+        ),
+      );
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not take an entry motion naming the return as the exit', () => {
+      const input = u([
+        'We need a motion to enter into executive session.',
+        'I move we enter into executive session under the statute and return to open session afterward.',
+        'Second.',
+        'All in favor?',
+        'Aye.',
+        'First private line about the confidential matter.',
+        'Second private line about the confidential matter.',
+        'We are back in open session.',
+        'Public business resumes.',
+      ]);
+      const r = redactExecutiveSessions(input);
+      // The second motion line is not a vote line, so it is redacted too:
+      // fail-safe errs toward redacting more.
+      expect(redactedIdx(r.utterances)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+      expect(r.utterances[7]).toEqual(input[7]);
+    });
+
+    it('treats a future-tense return as no exit, redacting to the end', () => {
+      const r = redactExecutiveSessions(
+        u([
+          'I move we enter executive session.',
+          'Second.',
+          'Private line.',
+          'When we return to open session we will vote.',
+          'Another private line.',
+        ]),
+      );
+      expect(redactedIdx(r.utterances)).toEqual([2, 3, 4]);
+      expect(r.unclosed).toBe(true);
+    });
+
+    it('still closes at a real exit after an earlier sentence with a future word', () => {
+      const input = u([
+        'I move we enter executive session.',
+        'Second.',
+        'Private line.',
+        'We will take a vote now. We are back in open session.',
+        'Public business.',
+      ]);
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([2]);
+      expect(r.unclosed).toBe(false);
+      expect(r.utterances[4]).toEqual(input[4]);
+    });
+
+    it('does not end redaction at a negated return', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        'We are not back in open session yet; one more item',
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not end redaction at a contracted negation', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        "We can't return to open session until this is done.",
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not end redaction at a cue after the exit phrase', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        "Let's return to open session after this vote.",
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not end redaction at a question', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        'Do we come out of executive session now? One more item',
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not end redaction at reported speech', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        'He said back in session earlier, about something else',
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('still closes at an ordinary real exit', () => {
+      const input = u([
+        'I move we enter executive session to discuss a contract.',
+        'Second.',
+        'All in favor?',
+        'Aye.',
+        'Private line about the contract.',
+        'Motion to come out of executive session.',
+        'Public business.',
+      ]);
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4]);
+      expect(r.unclosed).toBe(false);
+      expect(r.utterances[5]).toEqual(input[5]);
+      expect(r.utterances[6]).toEqual(input[6]);
+    });
+  });
+
   it('does not mutate the input', () => {
     const input = u(['Motion to enter executive session.', 'Second.', 'Private.']);
     const copy = structuredClone(input);

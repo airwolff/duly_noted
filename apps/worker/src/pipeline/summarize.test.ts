@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@duly-noted/db';
-import { SUMMARY_MAX_CHARS, SUMMARY_MIN_CHARS } from '@duly-noted/shared';
+import {
+  SUMMARY_MAX_CHARS,
+  SUMMARY_MIN_CHARS,
+  type QualityMetadata,
+  type SummaryPromptInput,
+} from '@duly-noted/shared';
 import type { CallStructured } from './anthropic.js';
-import { runSummarizationOnce } from './summarize.js';
+import { runSummarizationOnce, summarizeSegments } from './summarize.js';
 
 interface UpdateCall {
   patch: Record<string, unknown>;
@@ -29,6 +34,7 @@ type SegmentRow = {
   title: string;
   description: string;
   transcript_excerpt: string;
+  transcript_text: string | null;
 };
 
 interface StubOptions {
@@ -166,6 +172,7 @@ const baseSegments: SegmentRow[] = [
     title: 'Call to order',
     description: 'Chair calls the meeting to order.',
     transcript_excerpt: 'This meeting is called to order.',
+    transcript_text: 'A: This meeting is called to order.',
   },
   {
     sequence_order: 1,
@@ -173,6 +180,7 @@ const baseSegments: SegmentRow[] = [
     title: 'Treasurer report',
     description: 'Monthly financials presented.',
     transcript_excerpt: 'The treasurer presented the report.',
+    transcript_text: 'B: The treasurer presented the report. Ostrander gave the figures.',
   },
   {
     sequence_order: 2,
@@ -180,6 +188,7 @@ const baseSegments: SegmentRow[] = [
     title: 'Vote: accept report',
     description: 'Board accepts the report unanimously.',
     transcript_excerpt: 'All in favor say aye.',
+    transcript_text: 'A: All in favor say aye.',
   },
 ];
 
@@ -346,5 +355,253 @@ describe('runSummarizationOnce', () => {
       column: 'status',
       value: 'summarizing_inflight',
     });
+  });
+});
+
+const PAD = 'x'.repeat(SUMMARY_MIN_CHARS);
+const DIRTY_SUMMARY = `Zebulon Pike presented the report. ${PAD}`;
+const CLEAN_SUMMARY = `The treasurer presented the report. ${PAD}`;
+
+const META: QualityMetadata = {
+  townName: 'Lincolnville',
+  boardName: 'Lincolnville Selectboard',
+  meetingTitle: 'Regular Meeting',
+  meetingDate: '2026-04-15',
+};
+
+const INPUT: SummaryPromptInput = {
+  boardName: META.boardName,
+  townName: META.townName,
+  meetingTitle: META.meetingTitle,
+  meetingDate: META.meetingDate,
+  segments: baseSegments,
+};
+
+const GROUNDING = {
+  sourceText: baseSegments.map((s) => s.transcript_text).join('\n'),
+  metadata: META,
+  meetingId: 'meeting-1',
+};
+
+function promptsOf(callStructured: CallStructured): string[] {
+  return (
+    callStructured as unknown as { mock: { calls: [{ userPrompt: string }][] } }
+  ).mock.calls.map((c) => c[0].userPrompt);
+}
+
+function captureLogs(): { lines: () => string[]; restore: () => void } {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  let captured: string[] = [];
+  return {
+    lines: () => captured,
+    restore: () => {
+      captured = [...log.mock.calls, ...warn.mock.calls].map((c) => c.map(String).join(' '));
+      log.mockRestore();
+      warn.mockRestore();
+    },
+  };
+}
+
+describe('summarizeSegments: quality retry gate', () => {
+  it('retries a summary with an ungrounded name once, naming the problem, and keeps a clean retry', async () => {
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ summary: DIRTY_SUMMARY })
+      .mockResolvedValueOnce({ summary: CLEAN_SUMMARY });
+    const logs = captureLogs();
+
+    const summary = await summarizeSegments(callStructured, INPUT, 'summary', GROUNDING);
+    logs.restore();
+
+    expect(summary).toBe(CLEAN_SUMMARY);
+    expect(callStructured).toHaveBeenCalledTimes(2);
+    const [first, retry] = promptsOf(callStructured);
+    expect(retry!.startsWith(first!)).toBe(true);
+    expect(retry!.slice(first!.length)).toBe(
+      `\n\nCorrection needed. Your previous summary was: "${DIRTY_SUMMARY}". These problems were found: "Zebulon" in the summary does not appear in the transcript\n"Pike" in the summary does not appear in the transcript. Rewrite the summary so every name, number and month appears in the meeting metadata or segments above; describe anything unclear in general terms; never refer to a person by a single-letter speaker label.`,
+    );
+    expect(logs.lines()).toContain(
+      'quality-retry meeting_id=meeting-1 target=summary flags_before=2 flags_after=0 kept=retry',
+    );
+  });
+
+  it('keeps the original summary when the retry is no better', async () => {
+    const noBetter = `Ezekiel Pike presented the report. ${PAD}`;
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ summary: DIRTY_SUMMARY })
+      .mockResolvedValueOnce({ summary: noBetter });
+    const logs = captureLogs();
+
+    const summary = await summarizeSegments(callStructured, INPUT, 'summary', GROUNDING);
+    logs.restore();
+
+    expect(summary).toBe(DIRTY_SUMMARY);
+    expect(callStructured).toHaveBeenCalledTimes(2);
+    expect(logs.lines()).toContain(
+      'quality-retry meeting_id=meeting-1 target=summary flags_before=2 flags_after=2 kept=original',
+    );
+  });
+
+  it('keeps the original summary when the retry fails length validation', async () => {
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ summary: DIRTY_SUMMARY })
+      .mockResolvedValueOnce({ summary: 'too short' });
+    const logs = captureLogs();
+
+    const summary = await summarizeSegments(callStructured, INPUT, 'summary', GROUNDING);
+    logs.restore();
+
+    expect(summary).toBe(DIRTY_SUMMARY);
+    expect(callStructured).toHaveBeenCalledTimes(2);
+    expect(
+      logs
+        .lines()
+        .some((l) =>
+          l.startsWith(
+            'quality-retry meeting_id=meeting-1 target=summary flags_before=2 flags_after=failed kept=original',
+          ),
+        ),
+    ).toBe(true);
+  });
+
+  it('makes no grounding retry without grounding, or for a clean summary', async () => {
+    const ungated: CallStructured = vi.fn().mockResolvedValueOnce({ summary: DIRTY_SUMMARY });
+    expect(await summarizeSegments(ungated, INPUT, 'summary')).toBe(DIRTY_SUMMARY);
+    expect(ungated).toHaveBeenCalledTimes(1);
+
+    const clean: CallStructured = vi.fn().mockResolvedValueOnce({ summary: CLEAN_SUMMARY });
+    expect(await summarizeSegments(clean, INPUT, 'summary', GROUNDING)).toBe(CLEAN_SUMMARY);
+    expect(clean).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs the grounding retry after the length retry, leaving the length retry as it was', async () => {
+    const { client, rpcCalls } = makeStubClient({
+      claimRow: baseClaim,
+      boardLookup: baseBoard,
+      segments: baseSegments,
+    });
+    const overLongDirty = `Zebulon Pike presented the report. ${'x'.repeat(SUMMARY_MAX_CHARS)}`;
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ summary: overLongDirty })
+      .mockResolvedValueOnce({ summary: DIRTY_SUMMARY })
+      .mockResolvedValueOnce({ summary: CLEAN_SUMMARY });
+    const logs = captureLogs();
+
+    const outcome = await runSummarizationOnce({ supabase: client, callStructured });
+    logs.restore();
+
+    expect(outcome.kind).toBe('summarized');
+    expect(callStructured).toHaveBeenCalledTimes(3);
+    const [first, lengthRetry, groundingRetry] = promptsOf(callStructured);
+    expect(lengthRetry!.slice(first!.length)).toMatch(/^\n\nYour previous response was rejected: /);
+    expect(groundingRetry!.slice(first!.length)).toMatch(/^\n\nCorrection needed\./);
+    expect(
+      (rpcCalls.find((c) => c.fn === 'complete_summarization')!.args as { p_summary: string })
+        .p_summary,
+    ).toBe(CLEAN_SUMMARY);
+  });
+
+  it("grounds the summary in the segments' transcript_text, not only their excerpts", async () => {
+    const { client, rpcCalls } = makeStubClient({
+      claimRow: baseClaim,
+      boardLookup: baseBoard,
+      segments: baseSegments,
+    });
+    // "Ostrander" is in a segment's transcript_text, not its excerpt.
+    const named = `Ostrander presented the report. ${PAD}`;
+    const callStructured: CallStructured = vi.fn().mockResolvedValueOnce({ summary: named });
+
+    const outcome = await runSummarizationOnce({ supabase: client, callStructured });
+
+    expect(outcome.kind).toBe('summarized');
+    expect(callStructured).toHaveBeenCalledTimes(1);
+    expect(
+      (rpcCalls.find((c) => c.fn === 'complete_summarization')!.args as { p_summary: string })
+        .p_summary,
+    ).toBe(named);
+  });
+
+  it('skips the grounding check when a segment has no transcript_text', async () => {
+    const { client, rpcCalls } = makeStubClient({
+      claimRow: baseClaim,
+      boardLookup: baseBoard,
+      segments: baseSegments.map((s, i) => (i === 1 ? { ...s, transcript_text: null } : s)),
+    });
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ summary: DIRTY_SUMMARY });
+
+    const outcome = await runSummarizationOnce({ supabase: client, callStructured });
+
+    expect(outcome.kind).toBe('summarized');
+    expect(callStructured).toHaveBeenCalledTimes(1);
+    expect(
+      (rpcCalls.find((c) => c.fn === 'complete_summarization')!.args as { p_summary: string })
+        .p_summary,
+    ).toBe(DIRTY_SUMMARY);
+  });
+
+  it('logs no summary text or flagged term', async () => {
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ summary: DIRTY_SUMMARY })
+      .mockResolvedValueOnce({ summary: CLEAN_SUMMARY });
+    const logs = captureLogs();
+
+    await summarizeSegments(callStructured, INPUT, 'summary', GROUNDING);
+    logs.restore();
+
+    const logged = logs.lines().join('\n');
+    expect(logged).toContain('quality-retry');
+    for (const text of ['Zebulon', 'Pike', 'presented the report']) {
+      expect(logged).not.toContain(text);
+    }
+  });
+});
+
+describe('runSummarizationOnce: quality-flags log', () => {
+  const QUALITY_FLAGS_LINE = /^quality-flags meeting_id=\S+ stage=summary high=\d+ warn=\d+$/;
+
+  it('logs counts only for the final summary flags', async () => {
+    const { client } = makeStubClient({
+      claimRow: baseClaim,
+      boardLookup: baseBoard,
+      segments: baseSegments,
+    });
+    // Both attempts are dirty, so the kept summary still has its flags.
+    const callStructured: CallStructured = vi.fn().mockResolvedValue({ summary: DIRTY_SUMMARY });
+    const logs = captureLogs();
+
+    const outcome = await runSummarizationOnce({ supabase: client, callStructured });
+    logs.restore();
+
+    expect(outcome.kind).toBe('summarized');
+    const lines = logs.lines().filter((l) => l.startsWith('quality-flags'));
+    expect(lines).toEqual(['quality-flags meeting_id=meeting-1 stage=summary high=2 warn=0']);
+    expect(lines[0]).toMatch(QUALITY_FLAGS_LINE);
+    for (const text of ['Zebulon', 'Pike', 'presented the report', 'transcript']) {
+      expect(lines[0]).not.toContain(text);
+    }
+  });
+
+  it('logs no quality-flags line when grounding is skipped', async () => {
+    const { client } = makeStubClient({
+      claimRow: baseClaim,
+      boardLookup: baseBoard,
+      segments: baseSegments.map((s, i) => (i === 1 ? { ...s, transcript_text: null } : s)),
+    });
+    const callStructured: CallStructured = vi
+      .fn()
+      .mockResolvedValueOnce({ summary: DIRTY_SUMMARY });
+    const logs = captureLogs();
+
+    await runSummarizationOnce({ supabase: client, callStructured });
+    logs.restore();
+
+    expect(logs.lines().some((l) => l.startsWith('quality-flags'))).toBe(false);
   });
 });

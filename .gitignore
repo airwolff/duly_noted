@@ -44,3 +44,6 @@ supabase/.branches/
 
 # Created by `deno check` on Edge Functions; deploys resolve from deno.json.
 supabase/functions/**/deno.lock
+
+# Offline eval output (quotes transcripts)
+eval-out/
