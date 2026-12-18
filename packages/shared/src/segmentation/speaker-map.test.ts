@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   CALL_ON_CUE,
   CALL_ON_FILLERS,
+  CALL_ON_LEAD_INS,
   CALL_ON_REJECT,
+  READ_ALOUD_CUE,
   SELF_ID_CUE,
   SPEAKER_MAP_SYSTEM_PROMPT,
   formatSpeakerList,
@@ -379,6 +381,36 @@ describe('verifySpeakerMap: self-identification', () => {
       ],
       claim('B', 'Ferris Pike', 'Finance Director', [0, 'This is Ferris Pike, finance director.']),
     ],
+    [
+      '"This is <name>." followed by more of the line',
+      [['B', 'This is Todd. He is our new finance director.']],
+      claim('B', 'Todd', null, [0, 'This is Todd']),
+    ],
+    [
+      'a letter read into the record ("My name is…")',
+      [['B', 'I will read it into the record. My name is Jane Doe, and I live on Elm Street.']],
+      claim('B', 'Jane Doe', null, [0, 'My name is Jane Doe']),
+    ],
+    [
+      'a letter read aloud ("I am the building inspector")',
+      [['B', 'The letter reads. I am the building inspector, and I reviewed the plans.']],
+      claim('B', null, 'Building Inspector', [0, 'I am the building inspector']),
+    ],
+    [
+      'reported speech ("He called and said. I\'m the town manager…")',
+      [['A', "He called and said. I'm the town manager, so do it."]],
+      claim('A', null, 'Town Manager', [0, "I'm the town manager"]),
+    ],
+    [
+      'a self-identification asked as a question ("I\'m the chair?")',
+      [['A', "Wait, who runs this? I'm the chair?"]],
+      claim('A', null, 'Chair', [0, "I'm the chair"]),
+    ],
+    [
+      'a self-identification taken back ("Well, I was until last year.")',
+      [['A', "I'm the treasurer. Well, I was until last year."]],
+      claim('A', null, 'Treasurer', [0, "I'm the treasurer"]),
+    ],
   ])('rejects %s', (_case, rows, entry) => {
     expect(check(rows, entry)).toEqual({});
   });
@@ -397,8 +429,8 @@ describe('verifySpeakerMap: self-identification', () => {
       { D: { role: null, name: 'Jane Hollis' } },
     ],
     [
-      '"This is Todd." at the start of the line',
-      [['A', 'This is Todd. Can everyone hear me?']],
+      '"This is Todd." as the whole line',
+      [['A', 'This is Todd.']],
       claim('A', 'Todd', null, [0, 'This is Todd.']),
       { A: { role: null, name: 'Todd' } },
     ],
@@ -480,6 +512,23 @@ describe('verifySpeakerMap: call-on', () => {
       expect(CALL_ON_CUE.test(text)).toBe(true);
     }
     expect(CALL_ON_CUE.test('Good point, Todd.')).toBe(false);
+    expect([...CALL_ON_LEAD_INS].sort()).toEqual(
+      ["we'll", 'we', 'will', 'move', 'moving', 'on', 'to', 'now', 'turn', "let's", 'go'].sort(),
+    );
+    for (const text of [
+      'read',
+      'reads',
+      'reading',
+      'letter',
+      'writes',
+      'wrote',
+      'quote',
+      'quoting',
+      'record',
+    ]) {
+      expect(READ_ALOUD_CUE.test(`I will ${text} it`)).toBe(true);
+    }
+    expect(READ_ALOUD_CUE.test('Hi, everyone.')).toBe(false);
     expect([...CALL_ON_FILLERS].sort()).toEqual(
       [
         'next',
@@ -757,6 +806,119 @@ describe('verifySpeakerMap: call-on', () => {
       ],
       claim('A', 'Todd', null, [0, 'next item todd']),
     ],
+    [
+      'a cue inside an acknowledgment ("Nice work on your report, Todd.")',
+      [
+        ['A', 'That concludes my report.'],
+        ['B', 'Nice work on your report, Todd.'],
+        ['C', 'I have a question.'],
+      ],
+      claim('C', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      'a cue inside an acknowledgment ("Appreciate your report, Mr. Pike.")',
+      [
+        ['A', 'Done.'],
+        ['B', 'Appreciate your report, Mr. Pike.'],
+        ['C', 'Quick question.'],
+      ],
+      claim('C', 'Mr. Pike', null, [1, 'Mr. Pike']),
+    ],
+    [
+      'a cue inside a reply ("We will take that up next, Todd.")',
+      [
+        ['A', 'Can we discuss the road?'],
+        ['B', 'We will take that up next, Todd.'],
+        ['C', 'On the road issue.'],
+      ],
+      claim('C', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      'a cue inside a reply with no comma ("We will take that up next Todd.")',
+      [
+        ['A', 'Can we discuss the road?'],
+        ['B', 'We will take that up next Todd.'],
+        ['C', 'On the road issue.'],
+      ],
+      claim('C', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      'a cue inside an acknowledgment ("I recognize that concern, Todd.")',
+      [
+        ['A', 'I am worried.'],
+        ['B', 'I recognize that concern, Todd.'],
+        ['C', 'Me too.'],
+      ],
+      claim('C', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      'a cue inside an instruction ("Go ahead and send it, Todd.")',
+      [
+        ['A', 'Shall I send it?'],
+        ['B', 'Go ahead and send it, Todd.'],
+        ['C', 'Moving on.'],
+      ],
+      claim('C', 'Todd', null, [1, 'Todd']),
+    ],
+    [
+      'a back-channel reply before another speaker answers',
+      [
+        ['F', 'How does the second week look for you, Max?'],
+        ['A', 'Yeah.'],
+        ['E', 'Well, it depends on whether we meet twice.'],
+      ],
+      claim('A', 'Max', null, [0, 'Max?']),
+    ],
+    [
+      'a two-word back-channel reply before another speaker answers',
+      [
+        ['F', 'Next, Max?'],
+        ['A', 'Mm, okay.'],
+        ['E', 'Thanks, I have two items tonight.'],
+      ],
+      claim('A', 'Max', null, [0, 'Max?']),
+    ],
+    [
+      'a redacted executive-session line as the answer',
+      [
+        ['B', 'Todd?'],
+        ['A', EXECUTIVE_SESSION_PLACEHOLDER],
+      ],
+      claim('A', 'Todd', null, [0, 'Todd?']),
+    ],
+    [
+      'a roll call answered by someone speaking about the person',
+      [
+        ['B', 'Mr. Pike?'],
+        ['C', 'He is absent tonight.'],
+      ],
+      claim('C', 'Mr. Pike', null, [0, 'Mr. Pike?']),
+    ],
+    [
+      'a report read by someone else',
+      [
+        ['B', "Next, the treasurer's report."],
+        ['C', 'She could not be here, so I will read it.'],
+      ],
+      claim('C', null, 'Treasurer', [0, "the treasurer's report"]),
+    ],
+    [
+      'an agenda item named after an applicant, answered by their representative',
+      [
+        ['B', 'Next item, Johnson?'],
+        ['C', 'I represent the Johnsons.'],
+      ],
+      claim('C', 'Johnson', null, [0, 'Johnson?']),
+    ],
+    [
+      'a question to the room ending in a name ("Any questions, Todd?")',
+      [
+        ['A', 'That is all.'],
+        ['B', 'Any questions, Todd?'],
+        ['C', 'Yes, one.'],
+      ],
+      claim('C', 'Todd', null, [1, 'Todd?']),
+    ],
   ])('rejects %s', (_case, rows, entry) => {
     expect(check(rows, entry)).toEqual({});
   });
@@ -835,17 +997,77 @@ describe('verifySpeakerMap: call-on', () => {
       claim('A', null, 'Assistant Town Manager', [0, 'the assistant town manager']),
       { A: { role: 'Assistant Town Manager', name: null } },
     ],
+    [
+      '"Next, Todd." with only the cue in the clause before',
+      [
+        ['B', 'Thanks. Next, Todd.'],
+        ['A', 'I have three items tonight.'],
+      ],
+      claim('A', 'Todd', null, [0, 'Todd.']),
+      { A: { role: null, name: 'Todd' } },
+    ],
+    [
+      '"Over to you, Todd."',
+      [
+        ['B', 'Over to you, Todd.'],
+        ['A', 'I have three items tonight.'],
+      ],
+      claim('A', 'Todd', null, [0, 'Todd.']),
+      { A: { role: null, name: 'Todd' } },
+    ],
+    [
+      '"…we will move on to the clerk\'s report." with lead-in words',
+      [
+        ['B', "Nothing further? Hearing none, we will move on to the clerk's report."],
+        ['A', 'The vital records are up to date.'],
+      ],
+      claim('A', null, 'Clerk', [0, "the clerk's report."]),
+      { A: { role: 'Clerk', name: null } },
+    ],
+    [
+      '"Now let\'s turn to the treasurer\'s report."',
+      [
+        ['B', "Now let's turn to the treasurer's report."],
+        ['A', 'The books are balanced.'],
+      ],
+      claim('A', null, 'Treasurer', [0, "the treasurer's report"]),
+      { A: { role: 'Treasurer', name: null } },
+    ],
+    [
+      'a short roll-call answer followed by the caller',
+      [
+        ['B', 'Todd?'],
+        ['A', 'Here.'],
+        ['B', 'Ferris?'],
+        ['C', 'Present.'],
+      ],
+      claim('A', 'Todd', null, [0, 'Todd?']),
+      { A: { role: null, name: 'Todd' } },
+    ],
+    [
+      'a three-word answer followed by another speaker',
+      [
+        ['B', 'Todd?'],
+        ['A', 'Yes, I am.'],
+        ['C', 'Can I ask something?'],
+      ],
+      claim('A', 'Todd', null, [0, 'Todd?']),
+      { A: { role: null, name: 'Todd' } },
+    ],
   ])('keeps %s', (_case, rows, entry, expected) => {
     expect(check(rows, entry)).toEqual(expected);
   });
 });
 
 describe('verifySpeakerMap: single-entry support', () => {
+  // T4 uses Ferris as a name mid-sentence, so a one-word "Ferris?" is a
+  // name. The caller speaks it, so "Present." is not a back-channel.
   const MERGED: [string, string][] = [
     ['B', 'Todd?'],
     ['A', 'Here.'],
     ['B', 'Ferris?'],
     ['A', 'Present.'],
+    ['B', 'Thanks to Ferris for the minutes.'],
   ];
 
   it('drops a label that answers to two different names in a roll call', () => {
@@ -887,6 +1109,77 @@ describe('verifySpeakerMap: single-entry support', () => {
         ),
       ),
     ).toEqual({});
+  });
+
+  it('treats every bare one-word question as a name when the claim rests on one', () => {
+    // "Ferris" appears nowhere else, but "Todd?" is just as bare.
+    const rows: [string, string][] = [
+      ['B', 'Todd?'],
+      ['A', 'Here.'],
+      ['B', 'Ferris?'],
+      ['A', 'Present.'],
+    ];
+    expect(check(rows, claim('A', 'Todd', null, [0, 'Todd?']))).toEqual({});
+  });
+
+  it('drops a label whose full-name claim is not a superset of a name it answered', () => {
+    const rows: [string, string][] = [
+      ['A', "I'm Todd Pike."],
+      ['B', 'Ferris?'],
+      ['A', 'Here.'],
+      ['B', 'Thanks to Ferris for the minutes.'],
+    ];
+    expect(check(rows, claim('A', 'Todd Pike', null, [0, "I'm Todd Pike"]))).toEqual({});
+  });
+
+  it.each<[string, [string, string][], Entry, Record<string, unknown>]>([
+    [
+      'a full-name self-introduction and a later first-name call-on',
+      [
+        ['A', "I'm Todd Pike, the town manager."],
+        ['B', 'Questions? Okay, Todd?'],
+        ['A', 'Sure.'],
+      ],
+      claim('A', 'Todd Pike', 'Town Manager', [0, "I'm Todd Pike, the town manager"]),
+      { A: { role: 'Town Manager', name: 'Todd Pike' } },
+    ],
+    [
+      '"Mr. Pike?" and "Todd?" both answered, claimed as Todd Pike',
+      [
+        ['A', "I'm Todd Pike."],
+        ['B', 'Mr. Pike?'],
+        ['A', 'Here.'],
+        ['B', 'Todd?'],
+        ['A', 'Yes.'],
+      ],
+      claim('A', 'Todd Pike', null, [0, "I'm Todd Pike"]),
+      { A: { role: null, name: 'Todd Pike' } },
+    ],
+    [
+      'a role self-introduction and answers to "What?" and "Sorry?"',
+      [
+        ['A', "I'm the town manager."],
+        ['B', 'What?'],
+        ['A', 'I said yes.'],
+        ['B', 'Sorry?'],
+        ['A', 'Yes.'],
+      ],
+      claim('A', null, 'Town Manager', [0, "I'm the town manager"]),
+      { A: { role: 'Town Manager', name: null } },
+    ],
+    [
+      'a name call-on and a later answer to "Hello?"',
+      [
+        ['B', 'Next, Todd?'],
+        ['A', 'Thanks.'],
+        ['B', 'Hello?'],
+        ['A', 'I am here.'],
+      ],
+      claim('A', 'Todd', null, [0, 'Todd?']),
+      { A: { role: null, name: 'Todd' } },
+    ],
+  ])('keeps %s', (_case, rows, entry, expected) => {
+    expect(check(rows, entry)).toEqual(expected);
   });
 
   it('keeps a name and a role called separately when the claim has both', () => {
@@ -1019,6 +1312,8 @@ describe('SPEAKER_MAP_SYSTEM_PROMPT', () => {
     'Thanks and acknowledgments are not call-ons',
     'Thanking or referring to someone is not calling on the next speaker',
     'A label that answers to two different names gets null for both role and name.',
+    'Reading a letter or quoting someone aloud is not a self-introduction.',
+    'A one- or two-word reply such as "Yeah." followed by someone else is not an answer.',
   ])('contains %j', (phrase) => {
     expect(SPEAKER_MAP_SYSTEM_PROMPT).toContain(phrase);
   });

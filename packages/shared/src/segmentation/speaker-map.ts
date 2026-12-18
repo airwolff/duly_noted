@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EXECUTIVE_SESSION_PLACEHOLDER } from './executive-session.js';
 import {
   parseTTokenIndex,
   speakerIdentityText,
@@ -35,11 +36,61 @@ export const SELF_ID_CUE = /^(?:i'?m|i am|my name is|this is)\b/i;
 export const CALL_ON_REJECT = /\b(?:thank|thanks|said|says|mentioned|agree|agreed|like|per)\b/i;
 
 /**
- * A call-on's final sentence is a question or carries one of these. An
- * acknowledgment such as "Good point, Todd." has neither.
+ * A call-on's final sentence is a question, or carries one of these where it
+ * calls on someone: alone (with fillers) in the clause just before the
+ * closing words ("Next, Todd."), or opening or closing the closing clause
+ * ("Next is the town manager's report."). An acknowledgment such as "Good
+ * point, Todd." or "Nice work on your report, Todd." does not qualify.
  */
 export const CALL_ON_CUE =
-  /\b(?:next|go ahead|the floor|recognize|you're up|over to|your report)\b|'s report\b/i;
+  /\b(?:next|go ahead|the floor|recognize|you're up|over to(?: you)?|your report)\b|'s report\b/i;
+const CUE_AT_START_RE = new RegExp(`^(?:${CALL_ON_CUE.source})`, 'i');
+const CUE_AT_END_RE = new RegExp(`(?:${CALL_ON_CUE.source})$`, 'i');
+const CUE_GLOBAL_RE = new RegExp(CALL_ON_CUE.source, 'gi');
+
+/**
+ * Words that may lead into a call-on's closing clause ("we'll move on to the
+ * administrator's report"). Dropped only from its start.
+ */
+export const CALL_ON_LEAD_INS: ReadonlySet<string> = new Set([
+  "we'll",
+  'we',
+  'will',
+  'move',
+  'moving',
+  'on',
+  'to',
+  'now',
+  'turn',
+  "let's",
+  'go',
+]);
+const LEAD_IN_RE = new RegExp(String.raw`^(?:(?:${[...CALL_ON_LEAD_INS].join('|')})\s+)+`, 'i');
+
+/**
+ * Earlier in a line, these mean a self-identification after them is being
+ * read or quoted aloud ("I will read it into the record. My name is…"), not
+ * the speaker's own. "said" and "says" are added for reported speech.
+ */
+export const READ_ALOUD_CUE =
+  /\b(?:read|reads|reading|letter|writes|wrote|quote|quoting|record|said|says)\b/i;
+
+/** Later in a line, these take a self-identification back ("Well, I was until last year."). */
+const RETRACT_CUE = /\b(?:former|formerly|used to|no longer|anymore|was until|until last)\b/i;
+
+/** A question to the room ("Any questions, Todd?"): the name may be who it is about. */
+const ROOM_QUESTION_RE = /\bany(?:one|body|thing)?\b/i;
+
+/** An answer that starts by speaking about someone ("He is absent tonight."). */
+const THIRD_PERSON_START_RE = /^(?:he|she|his|her|him)\b/i;
+
+/**
+ * A reply of at most this many words, followed at once by a third speaker,
+ * is a back-channel ("Yeah."), not the answer to a call-on.
+ */
+const BACK_CHANNEL_MAX_WORDS = 2;
+
+const HONORIFICS: ReadonlySet<string> = new Set(['mr', 'mrs', 'ms', 'dr', 'madam']);
 
 /**
  * Words dropped from a call-on's closing words before they are compared,
@@ -184,8 +235,9 @@ Rules:
 - Never infer a role or a name from what someone says or how they talk. Running the meeting does not make a speaker the chair, and giving a report does not make a speaker the town manager, unless the transcript says so.
 - Automatic speaker separation sometimes merges several people under one label. A label that answers to two different names gets null for both role and name. If a label seems to cover more than one person in any other way, for example it both calls the roll and answers it, return null for both role and name too.
 - For each piece of evidence, return the token of the line it appears on and a quote: the exact words, copied from that line, that show who the speaker is. Only two kinds of quote count:
-  - On the speaker's own line, a self-introduction: the quote must start at the beginning of a sentence with "I'm", "I am" or "my name is", followed only by the name, the role, or the name, a comma and the role ("I'm Todd, the town manager"), and the line must not go on with more words in that part of the sentence. "I am the treasurer for the library trustees" does not make the speaker the treasurer, and "If I'm the town manager" or "I'm sorry, Tom" is not a self-introduction. "This is" counts only as a whole sentence opening the line ("This is Todd."): "This is Ferris Pike, our new finance director" is usually the chair introducing someone else.
-  - On another person's line, a call-on: the line's last sentence is a question or a "next"-style call (with "next", "go ahead", "the floor", "recognize", "you're up", "over to" or "your report"), and its closing words, after its last comma, name only the person or the role called on ("Next item, Todd?", "Mr. Pike?", "Next is the town manager's report."). The speaker must be the next person to speak after that line, within ${SPEAKER_EVIDENCE_WINDOW} lines.
+  - On the speaker's own line, a self-introduction: the quote must start at the beginning of a sentence with "I'm", "I am" or "my name is", followed only by the name, the role, or the name, a comma and the role ("I'm Todd, the town manager"), and the line must not go on with more words in that part of the sentence. "I am the treasurer for the library trustees" does not make the speaker the treasurer, and "If I'm the town manager" or "I'm sorry, Tom" is not a self-introduction. "This is" counts only when the whole line is "This is <name or role>." ("This is Todd."): "This is Ferris Pike, our new finance director" is usually the chair introducing someone else. Reading a letter or quoting someone aloud is not a self-introduction.
+  - On another person's line, a call-on: the line's last sentence is a question or a "next"-style call, and its closing words, after its last comma, name only the person or the role called on ("Next item, Todd?", "Mr. Pike?", "Next is the town manager's report.", "We'll move on to the administrator's report."). A "next"-style word ("next", "go ahead", "the floor", "recognize", "you're up", "over to" or "your report") counts only on its own just before the closing words ("Next, Todd.") or at the start or end of them: "We will take that up next, Todd" and "Nice work on your report, Todd" are not call-ons. The speaker must be the next person to speak after that line, within ${SPEAKER_EVIDENCE_WINDOW} lines, and must answer: a reply about the person called ("He is absent tonight.") is not an answer.
+- A one- or two-word reply such as "Yeah." followed by someone else is not an answer.
 - Thanking or referring to someone is not calling on the next speaker. Thanks and acknowledgments are not call-ons: "Thank you, Mr. Pike", "Good point, Todd" and "Welcome back, Todd" speak to someone who has just spoken, and "as the town manager said" refers to someone else.
 - A narrower or wider title is a different role: "vice chair" or "planning board chair" is not "Chair", and "assistant town manager" is not "Town Manager".
 - Each piece of evidence must support the whole name or the whole role on its own. Spell a name exactly as it appears in the transcript; never correct or complete it.
@@ -332,9 +384,11 @@ function startsSentence(lineText: string, i: number): boolean {
  * - The run is the quote after the cue, up to its first sentence end. In
  *   the line, the run must end at a comma, a sentence end or the end of the
  *   line, so a quote cut short ("I am the treasurer" from "…for the
- *   library trustees") fails.
- * - "this is" must open the line and be a whole sentence with no comma: it
- *   is often the chair introducing someone else.
+ *   library trustees") fails. It must not end at "?" ("I'm the chair?").
+ * - "this is" must be the whole line ("This is Todd."): it is often the
+ *   chair introducing someone else.
+ * - Nothing earlier in the line may match READ_ALOUD_CUE (a letter read into
+ *   the record), and nothing after the run may match RETRACT_CUE.
  * - The run holds no possessive and at most one comma. Setting aside "the",
  *   "your" and "a", it must be exactly the claimed name and/or role: as
  *   "<name>, [the] <role>" around a comma, otherwise with no word left over.
@@ -346,15 +400,18 @@ function selfIdSupport(quote: string, lineText: string, claim: Claim): Support {
   const rest = quote.slice(cue[0].length);
   const end = FIRST_SENTENCE_END_RE.exec(rest);
   const run = end ? rest.slice(0, end.index) : rest;
-  const bounded = (i: number): boolean => {
-    if (end) return true;
-    const after = lineText.slice(i + quote.length).trimStart();
-    return after === '' || (thisIs ? /^[.?!]/ : /^[,.?!]/).test(after);
+  const valid = (i: number): boolean => {
+    const runEnd = i + cue[0].length + run.length;
+    const after = lineText.slice(runEnd).trimStart();
+    if (thisIs) return i === 0 && /^[.!]?$/.test(after);
+    return (
+      startsSentence(lineText, i) &&
+      (after === '' || /^[,.!]/.test(after)) &&
+      !READ_ALOUD_CUE.test(lineText.slice(0, i)) &&
+      !RETRACT_CUE.test(after)
+    );
   };
-  const at = wordAlignedOccurrences(lineText, quote).filter(
-    (i) => (thisIs ? i === 0 : startsSentence(lineText, i)) && bounded(i),
-  );
-  if (at.length === 0) return NO_SUPPORT;
+  if (!wordAlignedOccurrences(lineText, quote).some(valid)) return NO_SUPPORT;
   if (thisIs && run.includes(',')) return NO_SUPPORT;
 
   if (tokens(run).some((t) => /(?:'s|s')$/.test(t))) return NO_SUPPORT;
@@ -385,8 +442,14 @@ function selfIdSupport(quote: string, lineText: string, claim: Claim): Support {
 interface CallOn {
   /** Where the line's final sentence starts. */
   finalStart: number;
-  /** The closing words, fillers dropped, case kept. */
+  /** The closing words, lead-ins and fillers dropped, case kept. */
   closing: string[];
+  /** Whether the closing clause held an honorific ("Mr. Pike?"). */
+  honorific: boolean;
+  /** Whether the clause before the closing words asks the room ("Any questions, Todd?"). */
+  roomQuestion: boolean;
+  /** Whether the final sentence is a single word and "?" ("Todd?", "Thoughts?"). */
+  bare: boolean;
 }
 
 /** Lowercased words with fillers dropped, for exact comparison. */
@@ -394,39 +457,96 @@ function withoutFillers(ws: readonly string[]): string[] {
   return ws.map((w) => w.toLowerCase()).filter((w) => !CALL_ON_FILLERS.has(w));
 }
 
+/** Whether a clause holds a call-on cue and otherwise only fillers ("Next", "next item"). */
+function onlyCueAndFillers(clause: string): boolean {
+  const rest = clause.replace(CUE_GLOBAL_RE, ' ');
+  return rest !== clause && words(rest).every((w) => CALL_ON_FILLERS.has(w));
+}
+
 /**
  * The call-on in a line (whitespace and apostrophes normalized, case kept),
  * or null. The final sentence is the text after the last sentence break.
- * It must end with "?" or carry CALL_ON_CUE. Its closing words are those
- * after its last comma, or the whole sentence without one. Neither they nor
- * the clause just before them may match CALL_ON_REJECT, and at least one
- * must remain once fillers are dropped.
+ * Its closing clause is the text after its last comma, or the whole
+ * sentence without one, with CALL_ON_LEAD_INS dropped from its start.
+ * - Signal: the final sentence ends with "?", or CALL_ON_CUE sits alone
+ *   (with fillers) in the clause just before the closing clause, or opens
+ *   or ends the closing clause.
+ * - Neither the closing clause nor the clause before it may match
+ *   CALL_ON_REJECT, and a closing word must remain once fillers are dropped.
  */
 function callOnShape(text: string): CallOn | null {
   let finalStart = 0;
   for (const m of text.matchAll(SENTENCE_BREAK_RE)) finalStart = m.index + m[0].length;
   const finalSentence = text.slice(finalStart);
-  if (!finalSentence.trimEnd().endsWith('?') && !CALL_ON_CUE.test(finalSentence)) return null;
   const clauses = finalSentence.split(',');
   const tail = clauses[clauses.length - 1] ?? '';
   const before = clauses.length > 1 ? (clauses[clauses.length - 2] ?? '') : '';
   if (CALL_ON_REJECT.test(tail) || CALL_ON_REJECT.test(before)) return null;
-  const closing = (tail.match(/[\p{L}\p{N}']+/gu) ?? [])
+  const closingClause = tail.trim().replace(/[\s.?!]+$/, '');
+  const led = closingClause.replace(LEAD_IN_RE, '');
+  const signal =
+    finalSentence.trimEnd().endsWith('?') ||
+    onlyCueAndFillers(before) ||
+    CUE_AT_START_RE.test(closingClause) ||
+    CUE_AT_START_RE.test(led) ||
+    CUE_AT_END_RE.test(closingClause);
+  if (!signal) return null;
+  const raw = (led.match(/[\p{L}\p{N}']+/gu) ?? [])
     .map((w) => w.replace(/'s$/i, '').replace(/^'+|'+$/g, ''))
-    .filter((w) => w.length > 0 && !CALL_ON_FILLERS.has(w.toLowerCase()));
-  return closing.length > 0 ? { finalStart, closing } : null;
+    .filter((w) => w.length > 0);
+  const closing = raw.filter((w) => !CALL_ON_FILLERS.has(w.toLowerCase()));
+  if (closing.length === 0) return null;
+  return {
+    finalStart,
+    closing,
+    honorific: raw.some((w) => HONORIFICS.has(w.toLowerCase())),
+    roomQuestion: ROOM_QUESTION_RE.test(before),
+    bare: /^[\p{L}\p{N}']+\s*\?$/u.test(finalSentence.trim()),
+  };
 }
 
-/** Whether the label is the next speaker after line idx, within the window. */
-function answeredBy(idx: number, label: string, utterances: Utterance[]): boolean {
+/**
+ * The index of the label's answer to a call-on at line idx, or null. The
+ * label must be the next speaker within the window, with only the caller
+ * in between, and the answer must be real:
+ * - not the executive-session placeholder;
+ * - not about someone else ("He is absent tonight.");
+ * - not a back-channel: a reply of at most BACK_CHANNEL_MAX_WORDS words
+ *   followed at once by a third speaker ("Yeah." before the real answer).
+ *   A roll call, where the caller speaks next, still counts.
+ */
+function answerTo(idx: number, label: string, utterances: Utterance[]): number | null {
   const caller = utterances[idx]?.speaker;
-  if (caller === label) return false;
+  if (caller === label) return null;
   for (let j = idx + 1; j <= idx + SPEAKER_EVIDENCE_WINDOW; j += 1) {
-    const speaker = utterances[j]?.speaker;
-    if (speaker === label) return true;
-    if (speaker !== caller) return false;
+    const answer = utterances[j];
+    if (answer?.speaker === label) {
+      const text = caseNormalize(answer.text);
+      if (text === EXECUTIVE_SESSION_PLACEHOLDER || THIRD_PERSON_START_RE.test(text)) return null;
+      const next = utterances[j + 1];
+      const thirdNext = next !== undefined && next.speaker !== caller && next.speaker !== label;
+      if (thirdNext && tokens(text).length <= BACK_CHANNEL_MAX_WORDS) return null;
+      return j;
+    }
+    if (answer?.speaker !== caller) return null;
   }
-  return false;
+  return null;
+}
+
+/** A word with a possessive or plural "s" taken off, for loose name matching. */
+function stem(word: string): string {
+  return word.replace(/'s$|s'$/, '').replace(/s$/, '');
+}
+
+/**
+ * Whether the answer names the person a name call-on called ("I represent
+ * the Johnsons."): then the speaker is talking about them, not answering
+ * as them. Role call-ons are exempt; a treasurer may say "treasurer".
+ */
+function answerNamesCalled(closing: readonly string[], answer: Utterance | undefined): boolean {
+  if (answer === undefined || closing.some((w) => ROLE_WORDS.has(w))) return false;
+  const called = new Set(closing.map(stem));
+  return tokens(answer.text).some((w) => called.has(stem(w)));
 }
 
 function sameMultiset(a: readonly string[], b: readonly string[]): boolean {
@@ -434,11 +554,12 @@ function sameMultiset(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * A call-on on another speaker's line, answered by the label (answeredBy),
+ * A call-on on another speaker's line, answered by the label (answerTo),
  * with the quote inside the line's final sentence. The closing words must
  * be EXACTLY the claimed name or EXACTLY the claimed role, fillers dropped
  * from both. A call-on of the right shape that gives any other words is a
- * conflict.
+ * conflict. A matching call-on still supports nothing when it asks the
+ * room ("Any questions, Todd?") or the answer names the person called.
  */
 function callOnSupport(
   quote: string,
@@ -448,7 +569,8 @@ function callOnSupport(
   utterances: Utterance[],
   claim: Claim,
 ): Support {
-  if (!answeredBy(idx, label, utterances)) return NO_SUPPORT;
+  const answer = answerTo(idx, label, utterances);
+  if (answer === null) return NO_SUPPORT;
   const shape = callOnShape(text);
   if (!shape) return NO_SUPPORT;
   const lineText = text.toLowerCase();
@@ -458,29 +580,111 @@ function callOnSupport(
   const closing = withoutFillers(shape.closing);
   const name = claim.name !== null && sameMultiset(closing, withoutFillers(claim.name));
   const role = claim.role !== null && sameMultiset(closing, withoutFillers(claim.role));
-  return name || role ? { name, role, conflict: false } : { name, role, conflict: true };
+  if (!name && !role) return { name, role, conflict: true };
+  if (shape.roomQuestion || answerNamesCalled(closing, utterances[answer])) return NO_SUPPORT;
+  return { name, role, conflict: false };
 }
 
 /**
- * Name-like call-ons anywhere in the transcript that the label answered:
- * closing words that are all capitalized, hold no role word, and are not a
- * single procedural word ("Second?"). Catches a merged label even when the
- * model cited only one of the names it answers to.
+ * For each lowercased word, the lines where it appears capitalized in the
+ * middle of a sentence: evidence that a one-word call-on such as "Ferris?"
+ * is a name, where "Thoughts?" or "Sorry?" is not.
  */
-function answeredNames(label: string, utterances: Utterance[]): string[][] {
-  const found: string[][] = [];
+function midSentenceCapitals(utterances: Utterance[]): Map<string, Set<number>> {
+  const found = new Map<string, Set<number>>();
   utterances.forEach((u, idx) => {
-    if (!answeredBy(idx, label, utterances)) return;
-    const shape = callOnShape(caseNormalize(u.text));
+    const text = caseNormalize(u.text);
+    for (const m of text.matchAll(/[\p{L}\p{N}']+/gu)) {
+      if (!/^\p{Lu}/u.test(m[0]) || m[0] === 'I' || /^I'/.test(m[0])) continue;
+      const before = text.slice(0, m.index).trimEnd();
+      if (before === '' || /[.?!:;"]$/.test(before)) continue;
+      const word = m[0].toLowerCase().replace(/'s$/, '');
+      const lines = found.get(word) ?? new Set<number>();
+      lines.add(idx);
+      found.set(word, lines);
+    }
+  });
+  return found;
+}
+
+/** Per-transcript facts computed once for every label. */
+interface TranscriptIndex {
+  /** The call-on shape of each line, or null. */
+  shapes: (CallOn | null)[];
+  /** midSentenceCapitals of the transcript. */
+  capitals: Map<string, Set<number>>;
+}
+
+function indexTranscript(utterances: Utterance[]): TranscriptIndex {
+  return {
+    shapes: utterances.map((u) => callOnShape(caseNormalize(u.text))),
+    capitals: midSentenceCapitals(utterances),
+  };
+}
+
+/** A capitalized, role-free call-on the label answered, from answeredNames. */
+interface AnsweredCall {
+  /** The closing words, lowercased, fillers dropped. */
+  words: string[];
+  /** Several words, an honorific, or a word used as a name elsewhere. */
+  proven: boolean;
+  /** CallOn.bare. */
+  bare: boolean;
+}
+
+/**
+ * Candidate name call-ons anywhere in the transcript that the label
+ * answered (answerTo): closing words that are all capitalized, hold no role
+ * word, are not a single procedural word ("Second?"), and are not echoed by
+ * the answer. Catches a merged label even when the model cited only one of
+ * the names it answers to.
+ */
+function answeredNames(
+  label: string,
+  utterances: Utterance[],
+  index: TranscriptIndex,
+): AnsweredCall[] {
+  const found: AnsweredCall[] = [];
+  utterances.forEach((_u, idx) => {
+    const shape = index.shapes[idx];
     if (!shape) return;
+    const answer = answerTo(idx, label, utterances);
+    if (answer === null) return;
     const lower = withoutFillers(shape.closing);
+    const only = lower.length === 1 ? (lower[0] ?? '') : null;
     const nameLike =
       shape.closing.every((w) => /^\p{Lu}/u.test(w)) &&
       !lower.some((w) => ROLE_WORDS.has(w)) &&
-      !(lower.length === 1 && PROCEDURAL_WORDS.has(lower[0] ?? ''));
-    if (nameLike) found.push(lower);
+      !(only !== null && PROCEDURAL_WORDS.has(only)) &&
+      !answerNamesCalled(lower, utterances[answer]);
+    if (!nameLike) return;
+    const proven =
+      only === null ||
+      shape.honorific ||
+      [...(index.capitals.get(only) ?? [])].some((line) => line !== idx);
+    found.push({ words: lower, proven, bare: shape.bare });
   });
   return found;
+}
+
+/**
+ * Whether the names a label answered fit one person.
+ * - Names: a call that is proven a name (AnsweredCall.proven). A one-word
+ *   call such as "Thoughts?" or "Sorry?" is not, unless the label answered
+ *   a bare one-word call of (part of) its claimed name: if "Todd?" names
+ *   the label, "Ferris?" names someone too.
+ * - Fit: each name is a subset of the claimed name's words ("Todd?" and
+ *   "Mr. Pike?" for "Todd Pike"), or, with no claimed name, of the largest
+ *   of them.
+ */
+function answeredNamesConsistent(calls: AnsweredCall[], claimedName: string[] | null): boolean {
+  const claimed = claimedName === null ? null : new Set(claimedName);
+  const bareOwn = claimed !== null && calls.some((c) => c.bare && subset(c.words, claimed));
+  const answered = calls.filter((c) => c.proven || (bareOwn && c.bare)).map((c) => c.words);
+  if (answered.length === 0) return true;
+  if (claimed !== null) return answered.every((ws) => subset(ws, claimed));
+  const union = [...new Set(answered.flat())];
+  return answered.some((ws) => sameWords(ws, union));
 }
 
 /** What one evidence entry supports. Its token must exist and its quote be in that line. */
@@ -517,14 +721,15 @@ function cleanValue(value: string | null, stopwords: ReadonlySet<string>): strin
  * - an evidence entry counts only if its token exists, its quote
  *   (case-insensitive, whitespace collapsed) is in that line, and it is a
  *   self-identification on the label's own line (selfIdSupport) or a
- *   call-on on another speaker's line just before the label speaks
+ *   call-on on another speaker's line that the label answers
  *   (callOnSupport);
  * - a name is kept only if ONE entry supports all of it, and a role
  *   likewise; words are never pooled across entries;
  * - the label is dropped when a call-on it cites gives other words than the
- *   claim, or when across the transcript it answers name-like call-ons for
- *   more than one name or for a name other than the claimed one
- *   (answeredNames): a merged diarization label is ambiguous;
+ *   claim, or when across the transcript it answers name-like call-ons
+ *   (answeredNames) that do not fit one person (answeredNamesConsistent):
+ *   each must be a subset of the claimed name. A merged diarization label
+ *   is ambiguous;
  * - a label left with neither role nor name is omitted.
  */
 export function verifySpeakerMap(raw: SpeakerMapOutput, utterances: Utterance[]): SpeakerMap {
@@ -534,6 +739,7 @@ export function verifySpeakerMap(raw: SpeakerMapOutput, utterances: Utterance[])
     counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
   }
 
+  const index = indexTranscript(utterances);
   const map: SpeakerMap = {};
   for (const entry of raw.speakers) {
     if (!speakers.has(entry.label) || counts.get(entry.label) !== 1) continue;
@@ -545,15 +751,9 @@ export function verifySpeakerMap(raw: SpeakerMapOutput, utterances: Utterance[])
     };
     const supports = entry.evidence.map((e) => evidenceSupport(e, entry.label, utterances, claim));
     if (supports.some((s) => s.conflict)) continue;
-    const answered = answeredNames(entry.label, utterances).map((ws) => ws.sort().join(' '));
-    const claimedName =
-      claim.name === null ? null : [...withoutFillers(claim.name)].sort().join(' ');
-    if (
-      new Set(answered).size > 1 ||
-      (claimedName !== null && answered.some((n) => n !== claimedName))
-    ) {
-      continue;
-    }
+    const answered = answeredNames(entry.label, utterances, index);
+    const claimedName = claim.name === null ? null : withoutFillers(claim.name);
+    if (!answeredNamesConsistent(answered, claimedName)) continue;
     const identity: SpeakerIdentity = {
       role: supports.some((s) => s.role) ? role : null,
       name: supports.some((s) => s.name) ? name : null,
