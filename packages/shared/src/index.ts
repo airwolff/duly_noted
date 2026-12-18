@@ -24,3 +24,5 @@ export * from './embedding/index.js';
 export * from './ths/index.js';
 
 export * from './transcript/index.js';
+
+export * from './quality/index.js';
