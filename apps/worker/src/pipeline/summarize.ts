@@ -8,6 +8,7 @@ import {
   summaryJsonSchema,
   summaryOutputSchema,
   SUMMARIZATION_SYSTEM_PROMPT,
+  type SummaryPromptInput,
   type SummaryPromptSegment,
 } from '@duly-noted/shared';
 import type { CallStructured } from './anthropic.js';
@@ -135,6 +136,27 @@ async function loadSegments(
   }));
 }
 
+/** One summary call with the length-retry loop. Pure of DB access, so scripts can reuse it. */
+export async function summarizeSegments(
+  callStructured: CallStructured,
+  input: SummaryPromptInput,
+  label: string,
+): Promise<string> {
+  const userPrompt = buildSummaryUserPrompt(input);
+  const parsed = await parseWithLengthRetry(
+    (correctionNote) =>
+      callStructured({
+        systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
+        userPrompt: userPrompt + correctionNote,
+        jsonSchema: summaryJsonSchema,
+        maxTokens: SUMMARY_MAX_OUTPUT_TOKENS,
+      }),
+    parseSummaryWithLengthDetail,
+    label,
+  );
+  return parsed.summary;
+}
+
 export async function runSummarizationOnce(deps: SummarizeDeps): Promise<SummarizeOutcome> {
   const meeting = await claimSummarizingMeeting(deps.supabase);
   if (!meeting) return { kind: 'idle' };
@@ -147,29 +169,21 @@ export async function runSummarizationOnce(deps: SummarizeDeps): Promise<Summari
       throw new Error('summarizing row has no segments');
     }
 
-    const userPrompt = buildSummaryUserPrompt({
-      boardName,
-      townName,
-      meetingTitle: meeting.title,
-      meetingDate: meeting.meeting_date,
-      segments,
-    });
-
-    const parsed = await parseWithLengthRetry(
-      (correctionNote) =>
-        deps.callStructured({
-          systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
-          userPrompt: userPrompt + correctionNote,
-          jsonSchema: summaryJsonSchema,
-          maxTokens: SUMMARY_MAX_OUTPUT_TOKENS,
-        }),
-      parseSummaryWithLengthDetail,
+    const summary = await summarizeSegments(
+      deps.callStructured,
+      {
+        boardName,
+        townName,
+        meetingTitle: meeting.title,
+        meetingDate: meeting.meeting_date,
+        segments,
+      },
       `summary meeting_id=${meeting.id}`,
     );
 
     const { error: completeErr } = await deps.supabase.rpc('complete_summarization', {
       p_meeting_id: meeting.id,
-      p_summary: parsed.summary,
+      p_summary: summary,
     });
     if (completeErr) {
       throw new Error(`complete_summarization RPC failed: ${completeErr.message}`);

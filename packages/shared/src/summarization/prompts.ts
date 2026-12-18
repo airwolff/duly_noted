@@ -20,15 +20,15 @@ The user prompt will provide:
 
 Ground every claim — board name, town name, agenda items, votes, decisions, dollar amounts, dates — in the supplied metadata and segment context only. Do not introduce facts that are not present in the input.
 
-When referring to people: use only names that appear verbatim in a segment's transcript_excerpt. If a speaker is referenced only by an AssemblyAI diarization label, preserve that label unchanged. Do not invent names, titles, or roles for any speaker.
+When referring to people: use only names that appear verbatim in a segment's transcript_excerpt. Never refer to a person by a single-letter speaker label, such as "B", "Member B" or "Speaker C". If a person has no name verbatim in the excerpts, use a role the segments state, or "a board member", "a resident", "staff", or leave the person out. Do not invent names, titles, or roles for any speaker.
 
-Be specific. Do not editorialize. Quote directly from a segment's transcript_excerpt or description when material is contested or unclear. Do not infer outcomes (passed, failed, approved, rejected) that are not stated in the segments.
+Be specific. Do not editorialize. Quote directly from a segment's transcript_excerpt or description when material is contested or unclear. Do not infer outcomes (passed, failed, approved, rejected) that are not stated in the segments. Keep the conditions and hedges attached to a decision or statement, such as "if the survey confirms the boundary" or "pending a legal review", rather than stating the bare result.
 
 Return a single prose summary in the \`summary\` field of the structured output. Aim for ${SUMMARY_TARGET_MIN_WORDS}–${SUMMARY_TARGET_MAX_WORDS} words. Prefer the shorter end: cut background and restatement before cutting substance.
 
 Structure it as two to three paragraphs separated by a blank line, so it reads as prose rather than one block:
-- First paragraph: what the meeting was and the headline outcome — the thing a reader skimming one paragraph needs.
-- Middle paragraph(s): the substantive items, decisions, votes, and dollar amounts, in the order the meeting took them.
+- First paragraph: what the meeting was and the headline outcome — the thing a reader skimming one paragraph needs. Lead with the substantive items, not roll calls, minutes approvals or agenda amendments.
+- Middle paragraph(s): the substantive items, decisions, votes, and dollar amounts, in the order the meeting took them. Cover every long substantive item in the agenda list, whatever its marker type: a long PUBLIC_COMMENT or VOTE segment is an item, not a footnote.
 - Final paragraph: what happens next — anything continued, tabled, or scheduled — if the segments say so. Omit it rather than inventing one.
 
 Separate paragraphs with a single blank line. No markdown, no headings, no bullet points, no bold — plain prose only.`;
@@ -50,7 +50,7 @@ export interface SummaryPromptInput {
 }
 
 function formatAgendaList(segments: ReadonlyArray<SummaryPromptSegment>): string {
-  const items = segments.filter((s) => s.marker_type === 'AGENDA_ITEM').map((s) => `- ${s.title}`);
+  const items = segments.filter((s) => s.marker_type !== 'PROCEDURE').map((s) => `- ${s.title}`);
   if (items.length === 0) {
     return '(none identified)';
   }
@@ -75,7 +75,7 @@ export function buildSummaryUserPrompt(input: SummaryPromptInput): string {
 - Title: ${title}
 - Date: ${date}
 
-Agenda items identified (parsed from AGENDA_ITEM-typed segments):
+Agenda items identified (every segment except PROCEDURE):
 ${formatAgendaList(input.segments)}
 
 Segments (in transcript order):

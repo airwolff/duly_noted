@@ -84,6 +84,20 @@ describe('SUMMARIZATION_SYSTEM_PROMPT', () => {
     expect(SUMMARY_TARGET_MIN_WORDS * 6).toBeGreaterThan(SUMMARY_MIN_CHARS);
   });
 
+  it('replaces the preserve-label rule with a no-bare-speaker-label rule', () => {
+    expect(SUMMARIZATION_SYSTEM_PROMPT).not.toContain('preserve that label unchanged');
+    expect(SUMMARIZATION_SYSTEM_PROMPT).toContain(
+      'Never refer to a person by a single-letter speaker label',
+    );
+  });
+
+  it('keeps conditions and leads with substance', () => {
+    expect(SUMMARIZATION_SYSTEM_PROMPT).toContain('Keep the conditions and hedges');
+    expect(SUMMARIZATION_SYSTEM_PROMPT).toContain(
+      'not roll calls, minutes approvals or agenda amendments',
+    );
+  });
+
   it('forbids editorializing and inferring outcomes', () => {
     expect(SUMMARIZATION_SYSTEM_PROMPT).toContain('Do not editorialize');
     expect(SUMMARIZATION_SYSTEM_PROMPT).toContain('Do not infer outcomes');
@@ -131,7 +145,28 @@ describe('buildSummaryUserPrompt', () => {
     expect(prompt).toContain('Date: (unknown)');
   });
 
-  it('emits "(none identified)" when no AGENDA_ITEM segments exist', () => {
+  it('lists every non-PROCEDURE segment as an agenda item', () => {
+    const prompt = buildSummaryUserPrompt({
+      boardName: 'Board',
+      townName: 'Town',
+      meetingTitle: null,
+      meetingDate: null,
+      segments: [
+        { ...fixtureSegments[0]!, marker_type: 'AGENDA_ITEM', title: 'Budget' },
+        { ...fixtureSegments[0]!, marker_type: 'VOTE', title: 'Vote on budget' },
+        { ...fixtureSegments[0]!, marker_type: 'PUBLIC_COMMENT', title: 'Resident on dogs' },
+        { ...fixtureSegments[0]!, marker_type: 'PROCEDURE', title: 'Roll call' },
+      ],
+    });
+    expect(prompt).toContain('Agenda items identified (every segment except PROCEDURE):');
+    const list = prompt.split('Segments (in transcript order):')[0]!;
+    expect(list).toContain('- Budget');
+    expect(list).toContain('- Vote on budget');
+    expect(list).toContain('- Resident on dogs');
+    expect(list).not.toContain('- Roll call');
+  });
+
+  it('emits "(none identified)" when only PROCEDURE segments exist', () => {
     const prompt = buildSummaryUserPrompt({
       boardName: 'Board',
       townName: 'Town',
@@ -140,10 +175,10 @@ describe('buildSummaryUserPrompt', () => {
       segments: [
         {
           sequence_order: 0,
-          marker_type: 'DISCUSSION',
-          title: 'Open discussion',
-          description: 'Board discusses upcoming events.',
-          transcript_excerpt: 'Various items came up.',
+          marker_type: 'PROCEDURE',
+          title: 'Roll call',
+          description: 'Clerk takes attendance.',
+          transcript_excerpt: 'Present.',
         },
       ],
     });
