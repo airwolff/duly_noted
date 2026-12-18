@@ -9,6 +9,12 @@ const ENTRY_PHRASE_RE =
 const MOTION_CUE_RE = /\b(?:motion|move|moved)\b/i;
 const EXIT_RE =
   /\b(?:exit|leave|come out of|out of|returning from|return from)\s+(?:the\s+)?executive session|\breturn(?:ing)? to (?:regular|open|public) session|\bback in (?:regular |open |public )?session/i;
+// A word before the exit phrase, in the same sentence, that makes the return
+// announced, conditional or negated rather than reported: "no action will be
+// taken coming out of executive session", "we'll return to regular session
+// after this". Such a line is not the exit.
+const NOT_YET_EXITED_RE =
+  /\b(?:will|shall|going to|when|after|until|once|before|if|no action|need|would)\b|['\u2019]ll\b/i;
 const VOTE_RE = /\bsecond\b|all in favor|\baye\b/i;
 const MAX_VOTE_LINES = 3;
 const MAX_VOTE_LINE_WORDS = 8;
@@ -24,6 +30,20 @@ function isEntry(text: string): boolean {
   return text
     .split(/[.?!]/)
     .some((sentence) => ENTRY_PHRASE_RE.test(sentence) && MOTION_CUE_RE.test(sentence));
+}
+
+/**
+ * An exit reports the board coming back: some sentence has the exit phrase
+ * with no future, conditional or negating word before it. An entry line is
+ * never an exit, even when the motion names the return. A missed real exit
+ * leaves the session unclosed, which redacts to the end: errs private.
+ */
+function isExit(text: string): boolean {
+  if (isEntry(text)) return false;
+  return text.split(/[.?!]/).some((sentence) => {
+    const match = EXIT_RE.exec(sentence);
+    return match !== null && !NOT_YET_EXITED_RE.test(sentence.slice(0, match.index));
+  });
 }
 
 /**
@@ -54,7 +74,7 @@ export function redactExecutiveSessions(utterances: Utterance[]): {
     }
     let exit = -1;
     for (let j = i + 1; j < utterances.length; j++) {
-      if (EXIT_RE.test(utterances[j]?.text ?? '')) {
+      if (isExit(utterances[j]?.text ?? '')) {
         exit = j;
         break;
       }
