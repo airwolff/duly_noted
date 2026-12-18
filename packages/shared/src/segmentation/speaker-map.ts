@@ -19,8 +19,23 @@ import {
 
 export type { SpeakerIdentity, SpeakerMap } from './t-tokens.js';
 
-/** A name called this many lines or fewer before a speaker's line can identify them. */
+/**
+ * A call-on line may sit this many lines before the speaker's line, with
+ * only the caller speaking in between.
+ */
 export const SPEAKER_EVIDENCE_WINDOW = 2;
+
+/** A call-on quote must end within this many characters of the end of its line. */
+export const CALL_ON_TAIL_CHARS = 40;
+
+/**
+ * Words with which a speaker identifies themselves. On the speaker's own
+ * line, only the words after this cue in the quote can identify them.
+ */
+export const SELF_ID_CUE = /\b(?:i'?m|i am|my name is|this is|speaking as|as (?:the|your))\b/i;
+
+/** A sentence break, not counting the period of a common title ("Mr. Smith"). */
+const SENTENCE_BREAK_RE = /(?<!\b(?:mr|mrs|ms|dr|st))[.?!]\s+(?=[\p{L}\p{N}])/iu;
 
 const ROLE_STOPWORDS: ReadonlySet<string> = new Set(['the', 'of', 'a']);
 
@@ -43,7 +58,7 @@ Your task is to say who a speaker label is, by role (such as "Chair", "Town Mana
 Rules:
 - Never infer a role or a name from what someone says or how they talk. Running the meeting does not make a speaker the chair, and giving a report does not make a speaker the town manager, unless the transcript says so.
 - Automatic speaker separation sometimes merges several people under one label. If a label seems to cover more than one person, for example it answers to two different names, or it both calls the roll and answers it, return null for both role and name.
-- For each piece of evidence, return the token of the line it appears on and a quote: the exact words, copied from that line, that show who the speaker is. Evidence must be on the speaker's own line or on one of the ${SPEAKER_EVIDENCE_WINDOW} lines just before a line the speaker speaks.
+- For each piece of evidence, return the token of the line it appears on and a quote: the exact words, copied from that line, that show who the speaker is. Only two kinds of quote count. On the speaker's own line, the quote must start with the words they introduce themselves with, such as "I'm", "my name is" or "as your", followed by the name or role. On another person's line, the quote must be the closing words of that line, and the speaker must be the next person to speak after it, within ${SPEAKER_EVIDENCE_WINDOW} lines.
 - Every word of a role or name you return must appear in your quotes. Spell a name exactly as it appears in the transcript; never correct or complete it.
 - List each speaker label at most once.
 - Unknown is fine. When the transcript does not say who a label is, leave it out. Most residents will be unknown. So will many board members.
@@ -105,7 +120,7 @@ export const speakerMapOutputSchema = z.object({
 export type SpeakerMapOutput = z.infer<typeof speakerMapOutputSchema>;
 
 function normalize(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, ' ').trim();
+  return text.toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
 }
 
 /** Lowercased words, with curly apostrophes straightened and a possessive "'s" dropped. */
@@ -120,22 +135,68 @@ function words(text: string): string[] {
     .filter((w) => w.length > 0);
 }
 
-function isValidEvidence(
+/**
+ * Self-identification on the label's own line: the words after the cue, up
+ * to the end of that sentence. Empty when the quote has no cue.
+ */
+function selfIdWords(quote: string): string[] {
+  const cue = SELF_ID_CUE.exec(quote);
+  if (!cue) return [];
+  const after = quote.slice(cue.index + cue[0].length);
+  return words(after.split(SENTENCE_BREAK_RE)[0] ?? '');
+}
+
+/**
+ * A call-on on another speaker's line: the label must be the next speaker
+ * after that line, within SPEAKER_EVIDENCE_WINDOW lines (only the caller may
+ * speak in between), and the quote must be among the line's closing words,
+ * ending within CALL_ON_TAIL_CHARS of the end and in its last sentence. Only
+ * the quote's last sentence counts. Empty when any of that fails.
+ */
+function callOnWords(
+  quote: string,
+  idx: number,
+  lineText: string,
+  label: string,
+  utterances: Utterance[],
+): string[] {
+  const caller = utterances[idx]?.speaker;
+  let answered = false;
+  for (let j = idx + 1; j <= idx + SPEAKER_EVIDENCE_WINDOW; j += 1) {
+    const speaker = utterances[j]?.speaker;
+    if (speaker === label) {
+      answered = true;
+      break;
+    }
+    if (speaker !== caller) break;
+  }
+  if (!answered) return [];
+  const remainder = lineText.slice(lineText.lastIndexOf(quote) + quote.length);
+  if (remainder.length > CALL_ON_TAIL_CHARS || SENTENCE_BREAK_RE.test(remainder)) return [];
+  return words(quote.split(SENTENCE_BREAK_RE).at(-1) ?? '');
+}
+
+/**
+ * The words a piece of evidence can verify, or none if it fails: the token
+ * must exist, the quote (case-insensitive, whitespace collapsed) must be in
+ * that line, and the quote must be a self-identification on the label's own
+ * line or a call-on on another speaker's line just before the label speaks.
+ */
+function evidenceWords(
   evidence: { token: string; quote: string },
   label: string,
   utterances: Utterance[],
-): boolean {
+): string[] {
   const idx = parseTTokenIndex(evidence.token);
-  if (idx === null) return false;
+  if (idx === null) return [];
   const line = utterances[idx];
-  if (!line) return false;
+  if (!line) return [];
   const quote = normalize(evidence.quote);
-  if (quote.length === 0 || !normalize(line.text).includes(quote)) return false;
-  if (line.speaker === label) return true;
-  for (let j = idx + 1; j <= idx + SPEAKER_EVIDENCE_WINDOW; j += 1) {
-    if (utterances[j]?.speaker === label) return true;
-  }
-  return false;
+  const lineText = normalize(line.text);
+  if (quote.length === 0 || !lineText.includes(quote)) return [];
+  return line.speaker === label
+    ? selfIdWords(quote)
+    : callOnWords(quote, idx, lineText, label, utterances);
 }
 
 /** The value, whitespace-collapsed, if every counted word is in the quotes; else null. */
@@ -156,9 +217,10 @@ function verifiedValue(
  * Keeps only identities whose evidence checks out against the transcript:
  * - the label speaks in the utterances, and appears once in the output;
  * - an evidence entry counts only if its token exists, its quote
- *   (case-insensitive, whitespace collapsed) is in that line, and the line is
- *   the label's own or within SPEAKER_EVIDENCE_WINDOW lines before one of
- *   the label's lines;
+ *   (case-insensitive, whitespace collapsed) is in that line, and it is
+ *   either a self-identification (SELF_ID_CUE) on the label's own line or a
+ *   call-on closing another speaker's line just before the label speaks
+ *   (evidenceWords);
  * - a name is kept only if each of its words is in a valid quote; a role
  *   likewise, ignoring "the", "of" and "a";
  * - a label left with neither role nor name is omitted.
@@ -174,9 +236,7 @@ export function verifySpeakerMap(raw: SpeakerMapOutput, utterances: Utterance[])
   for (const entry of raw.speakers) {
     if (!speakers.has(entry.label) || counts.get(entry.label) !== 1) continue;
     const quoteWords = new Set(
-      entry.evidence
-        .filter((e) => isValidEvidence(e, entry.label, utterances))
-        .flatMap((e) => words(e.quote)),
+      entry.evidence.flatMap((e) => evidenceWords(e, entry.label, utterances)),
     );
     const identity: SpeakerIdentity = {
       role: verifiedValue(entry.role, quoteWords, ROLE_STOPWORDS),
