@@ -64,6 +64,20 @@ export const MARKER_PRIORITY: readonly MarkerType[] = [
   'PROCEDURE',
 ];
 
+/**
+ * A chapter longer than this gets one more step-1 call over its own lines,
+ * which may split it at topic shifts. Step 1's prompt asks for about 20
+ * minutes, and the model sometimes ignores that on a long span.
+ */
+export const LONG_CHAPTER_SECONDS = 1800;
+
+/**
+ * An announced vote result. When the utterance that opens a chapter matches
+ * this and the chapter before it is a VOTE, the result belongs to the vote.
+ */
+export const VOTE_RESULT_PATTERN =
+  /\ball (?:those )?in favou?r\b|\bmotion (?:carries|carried|passes|passed)\b|\bunanimous(?:ly)?\b|\b\d{1,2}\s*(?:-|to)\s*\d{1,2}(?:\s*(?:-|to)\s*\d{1,2})?\b|\bayes? have it\b/i;
+
 /** Lines shown to step 3 on each side of a chapter, labelled as not part of it. */
 export const STEP_3_CONTEXT_BEFORE = 3;
 export const STEP_3_CONTEXT_AFTER = 3;
@@ -212,16 +226,39 @@ export function dedupeMarkers(markers: Step1Marker[]): Step1Marker[] {
 }
 
 /**
- * Each chapter ends on the line before the next one starts, so no transcript
- * line falls between chapters. Step 2 runs only for the last chapter, which
- * has no next start to end on.
+ * ASR can merge "all in favor... 4-0... next item is X" into one utterance,
+ * and step 1 may then open the next chapter on it, cutting the result off
+ * its vote. When the chapter before is a VOTE and the opening utterance
+ * reads as a vote result, the next chapter starts one utterance later,
+ * unless that would reach the following marker or run past the transcript.
+ * Each marker moves at most once. Returns a new array.
  */
-async function determineBoundaries(
-  callStructured: CallStructured,
+export function shiftVoteResultMarkers(
   markers: Step1Marker[],
-  lines: string[],
-  lookup: number[],
-): Promise<string[]> {
+  utterances: Utterance[],
+): Step1Marker[] {
+  return markers.map((marker, i) => {
+    const prev = markers[i - 1];
+    if (!prev || prev.marker_type !== 'VOTE' || marker.marker_type === 'VOTE') {
+      return marker;
+    }
+    const startIdx = tIndex(marker.start_token);
+    const opening = utterances[startIdx];
+    if (!opening || !VOTE_RESULT_PATTERN.test(opening.text)) return marker;
+    const shifted = startIdx + 1;
+    if (shifted >= utterances.length) return marker;
+    const next = markers[i + 1];
+    if (next && shifted >= tIndex(next.start_token)) return marker;
+    return { ...marker, start_token: `[T${shifted}]` };
+  });
+}
+
+/**
+ * Each chapter ends on the line before the next one starts, so no transcript
+ * line falls between chapters. The last chapter, which has no next start to
+ * end on, ends at lastEnd (step 2's answer).
+ */
+function contiguousEnds(markers: Step1Marker[], lastEnd: string): string[] {
   const ends: string[] = [];
   for (let i = 0; i < markers.length - 1; i += 1) {
     const next = markers[i + 1];
@@ -230,12 +267,64 @@ async function determineBoundaries(
     }
     ends.push(`[T${tIndex(next.start_token) - 1}]`);
   }
-  const last = markers[markers.length - 1];
-  if (!last) {
-    throw new Error('invariant violation: no markers to bound');
-  }
-  ends.push(await determineLastEnd(callStructured, last, lines, lookup));
+  ends.push(lastEnd);
   return ends;
+}
+
+/**
+ * One extra step-1 call for each chapter longer than LONG_CHAPTER_SECONDS,
+ * over that chapter's lines only. Returned markers strictly inside the
+ * chapter are kept as DISCUSSION; anything else is dropped. One round only:
+ * the new chapters are not re-split. Returns the markers to add.
+ */
+async function resplitLongChapters(
+  callStructured: CallStructured,
+  meetingId: string,
+  markers: Step1Marker[],
+  ends: string[],
+  lines: string[],
+  utterances: Utterance[],
+): Promise<Step1Marker[]> {
+  const added: Step1Marker[] = [];
+  for (let i = 0; i < markers.length; i += 1) {
+    const marker = markers[i];
+    const endToken = ends[i];
+    if (!marker || !endToken) {
+      throw new Error('invariant violation: markers[i] or ends[i] undefined inside bounded loop');
+    }
+    const startIdx = tIndex(marker.start_token);
+    const endIdx = tIndex(endToken);
+    const startUtt = utterances[startIdx];
+    const endUtt = utterances[endIdx];
+    if (!startUtt || !endUtt) {
+      throw new Error(`step1-resplit: utterance index out of range (${startIdx}..${endIdx})`);
+    }
+    // Utterance times are in milliseconds.
+    const seconds = (endUtt.end - startUtt.start) / 1000;
+    if (seconds <= LONG_CHAPTER_SECONDS) continue;
+
+    const minutes = Math.round(seconds / 60);
+    const note = `This span is currently one chapter of about ${minutes} minutes, opened by a ${marker.marker_type} marker at ${marker.start_token}. Mark a DISCUSSION marker at each clear topic shift inside it. Do not return ${marker.start_token}. If the span is a single uninterrupted presentation, return an empty markers array.`;
+    const raw = await callStructured({
+      systemPrompt: STEP_1_SYSTEM_PROMPT,
+      userPrompt: `${note}\n\n${lines.slice(startIdx, endIdx + 1).join('\n')}`,
+      jsonSchema: step1JsonSchema,
+      maxTokens: STEP_1_MAX_TOKENS,
+    });
+    const parsed = step1OutputSchema.parse(raw);
+    const kept: Step1Marker[] = [];
+    for (const m of parsed.markers) {
+      const idx = parseTTokenIndex(m.start_token);
+      if (idx !== null && idx > startIdx && idx <= endIdx) {
+        kept.push({ marker_type: 'DISCUSSION', start_token: m.start_token });
+      }
+    }
+    console.log(
+      `step1-resplit meeting_id=${meetingId} start_token=${marker.start_token} minutes=${minutes} returned=${parsed.markers.length} kept=${kept.length}`,
+    );
+    added.push(...kept);
+  }
+  return added;
 }
 
 async function determineLastEnd(
@@ -385,8 +474,37 @@ export async function segmentTranscript(
   const tInput = buildTTokenInput(utterances);
   const lines = tInput.text.split('\n');
 
-  const markers = await extractMarkers(callStructured, tInput.text, tInput.lookup);
-  const ends = await determineBoundaries(callStructured, markers, lines, tInput.lookup);
+  let markers = shiftVoteResultMarkers(
+    await extractMarkers(callStructured, tInput.text, tInput.lookup),
+    utterances,
+  );
+  const lastMarker = markers[markers.length - 1];
+  if (!lastMarker) {
+    throw new Error('invariant violation: no markers to bound');
+  }
+  const lastEnd = await determineLastEnd(callStructured, lastMarker, lines, tInput.lookup);
+  let ends = contiguousEnds(markers, lastEnd);
+
+  const added = await resplitLongChapters(
+    callStructured,
+    meetingId,
+    markers,
+    ends,
+    lines,
+    utterances,
+  );
+  if (added.length > 0) {
+    const merged = [...markers, ...added].sort(
+      (a, b) => tIndex(a.start_token) - tIndex(b.start_token),
+    );
+    // Bounded at the last chapter's end, so a shift never moves the last
+    // marker past the end step 2 already chose.
+    markers = shiftVoteResultMarkers(
+      dedupeMarkers(merged),
+      utterances.slice(0, tIndex(lastEnd) + 1),
+    );
+    ends = contiguousEnds(markers, lastEnd);
+  }
   const segments = await generateTitlesAndDescriptions(
     callStructured,
     meetingId,
