@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HIGH_NUMBER_MIN_DIGITS,
   buildHaystack,
   checkBareSpeakerLabels,
   checkUngroundedTerms,
@@ -189,11 +190,24 @@ describe('checkUngroundedTerms tuning (baseline false positives)', () => {
     ];
     expect(run(text, transcript, transcript)).toEqual([]);
   });
-  it('rates a number that is not in the transcript as warn, not high (3b7a0e53)', () => {
-    const flags = run('increase the appropriation to $740,490', ['from $739.90 to $740.490']);
+  it('rates a long missing number high (3b7a0e53 rebuilt figure)', () => {
+    const flags = run('amended from $739,490 to $740.490', ['from $739.90 to $740.490']);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]?.severity).toBe('high');
+    expect(flags[0]?.detail).toContain('"739490"');
+  });
+  it('keeps a short missing number at warn', () => {
+    const flags = run('a fee of $95', ['a fee of ninety-five dollars']);
     expect(flags).toHaveLength(1);
     expect(flags[0]?.severity).toBe('warn');
-    expect(flags[0]?.detail).toContain('"740490"');
+  });
+  it('rates a missing number high from HIGH_NUMBER_MIN_DIGITS digits, separators stripped', () => {
+    expect(HIGH_NUMBER_MIN_DIGITS).toBe(5);
+    const severity = (text: string) => run(text, ['nothing numeric here'])[0]?.severity;
+    expect(severity('a credit of $1,739')).toBe('warn');
+    expect(severity('a credit of $17.39')).toBe('warn');
+    expect(severity('a credit of $12,345')).toBe('high');
+    expect(severity('a credit of $173.95')).toBe('high');
   });
 });
 

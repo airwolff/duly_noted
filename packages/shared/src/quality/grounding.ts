@@ -69,6 +69,15 @@ const MONTHS = [
   'december',
 ] as const;
 
+/**
+ * A missing number with at least this many digits (separators stripped) is
+ * high: ASR mangles short numbers, but a long figure that is not in the
+ * transcript is likely rebuilt ("$739.90" written as "$739,490"). The
+ * 2026-12-18 baseline's long-number flags were 1 real and 5 false positives,
+ * the same at 4 or 5 digits; 5 is the brief's fallback for more than 3.
+ */
+export const HIGH_NUMBER_MIN_DIGITS = 5;
+
 const NUMBER_PATTERN = /\d+(?:,\d{3})*(?:\.\d+)?/g;
 
 function normalizeNumber(raw: string): string {
@@ -184,12 +193,13 @@ export function checkUngroundedTerms(args: {
     const pool = isMonth && monthHaystack ? monthHaystack : haystack;
     // Months match exactly; other words also match on their stem.
     if (pool.has(key) || (!isMonth && pool.has(stem(key)))) continue;
-    // ASR writes numbers loosely ("$740.490", "Section 4056A"), so a missing
-    // number is worth a look but is not presumed invented.
+    // ASR writes numbers loosely ("$740.490", "Section 4056A"), so a short
+    // missing number is worth a look but is not presumed invented.
     const isNumber = /^\d/.test(key);
+    const isShortNumber = isNumber && key.replace(/[^0-9]/g, '').length < HIGH_NUMBER_MIN_DIGITS;
     flags.push({
       check: 'ungrounded-term',
-      severity: isNumber ? 'warn' : 'high',
+      severity: isShortNumber ? 'warn' : 'high',
       where,
       detail: isMonth
         ? `Month "${term}" in the ${field} does not appear near this segment's transcript`
