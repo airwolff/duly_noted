@@ -9,12 +9,14 @@ const ENTRY_PHRASE_RE =
 const MOTION_CUE_RE = /\b(?:motion|move|moved)\b/i;
 const EXIT_RE =
   /\b(?:exit|leave|come out of|out of|returning from|return from)\s+(?:the\s+)?executive session|\breturn(?:ing)? to (?:regular|open|public) session|\bback in (?:regular |open |public )?session/i;
-// A word before the exit phrase, in the same sentence, that makes the return
-// announced, conditional or negated rather than reported: "no action will be
-// taken coming out of executive session", "we'll return to regular session
-// after this". Such a line is not the exit.
+// A word anywhere in the exit phrase's sentence that makes the return
+// announced, conditional, negated, questioned or reported rather than done:
+// "no action will be taken coming out of executive session", "we can't return
+// to open session until ...", "let's return to open session after this vote".
+// Such a sentence is not the exit. Errs private: a missed real exit leaves the
+// session unclosed, which redacts to the end.
 const NOT_YET_EXITED_RE =
-  /\b(?:will|shall|going to|when|after|until|once|before|if|no action|need|would)\b|['\u2019]ll\b/i;
+  /\b(?:will|shall|going to|when|after|until|once|before|if|need|would|not|cannot|can|could|should|may|might|must|yet|later|soon|then|let's|let us|said|says)\b|n['\u2019]t\b|['\u2019]ll\b|let['\u2019]s\b/i;
 const VOTE_RE = /\bsecond\b|all in favor|\baye\b/i;
 const MAX_VOTE_LINES = 3;
 const MAX_VOTE_LINE_WORDS = 8;
@@ -34,16 +36,15 @@ function isEntry(text: string): boolean {
 
 /**
  * An exit reports the board coming back: some sentence has the exit phrase
- * with no future, conditional or negating word before it. An entry line is
- * never an exit, even when the motion names the return. A missed real exit
- * leaves the session unclosed, which redacts to the end: errs private.
+ * and no future, conditional, negating or reporting word anywhere in it. A
+ * line with a question mark is never an exit, nor is an entry line, even when
+ * the motion names the return.
  */
 function isExit(text: string): boolean {
-  if (isEntry(text)) return false;
-  return text.split(/[.?!]/).some((sentence) => {
-    const match = EXIT_RE.exec(sentence);
-    return match !== null && !NOT_YET_EXITED_RE.test(sentence.slice(0, match.index));
-  });
+  if (isEntry(text) || text.includes('?')) return false;
+  return text
+    .split(/[.!]/)
+    .some((sentence) => EXIT_RE.test(sentence) && !NOT_YET_EXITED_RE.test(sentence));
 }
 
 /**

@@ -257,6 +257,56 @@ describe('redactExecutiveSessions', () => {
       expect(r.utterances[4]).toEqual(input[4]);
     });
 
+    it('does not end redaction at a negated return', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        'We are not back in open session yet; one more item',
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not end redaction at a contracted negation', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        "We can't return to open session until this is done.",
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not end redaction at a cue after the exit phrase', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        "Let's return to open session after this vote.",
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not end redaction at a question', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        'Do we come out of executive session now? One more item',
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
+    it('does not end redaction at reported speech', () => {
+      const input = withTrap(
+        ['I move we enter executive session for a personnel matter.'],
+        'He said back in session earlier, about something else',
+      );
+      const r = redactExecutiveSessions(input);
+      expect(redactedIdx(r.utterances)).toEqual([4, 5, 6]);
+      expect(r.unclosed).toBe(false);
+    });
+
     it('still closes at an ordinary real exit', () => {
       const input = u([
         'I move we enter executive session to discuss a contract.',
