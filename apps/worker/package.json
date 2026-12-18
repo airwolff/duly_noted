@@ -12,7 +12,8 @@
     "test": "vitest run",
     "backfill:embeddings": "tsx --env-file=.env.local scripts/backfill-embeddings.ts",
     "backfill:transcript-text": "tsx --env-file=.env.local scripts/backfill-transcript-text.ts",
-    "quality:report": "tsx --env-file=.env.local scripts/quality-report.ts"
+    "quality:report": "tsx --env-file=.env.local scripts/quality-report.ts",
+    "eval:pipeline": "tsx --env-file=.env.local scripts/eval-pipeline.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.95.1",
