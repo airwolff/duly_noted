@@ -128,6 +128,18 @@ describe('checkUncoveredMotions', () => {
       expect(checkUncoveredMotions([utt(150, t)], segs)).toHaveLength(1);
     },
   );
+  it('flags a motion whose utterance only starts in the last second of a segment', () => {
+    // 17ca2eb0: the vote segment ends at 1:03:43 and the next starts at 1:04:03; this
+    // 20-second motion starts at 1:03:42 and falls between them.
+    const motion: Utterance = {
+      start: 3822_000,
+      end: 3841_000,
+      text: 'And then further, I move that we ask the Conservation Commission to inquire of the state.',
+    };
+    const flags = checkUncoveredMotions([motion], [seg(14, 3815, 3823), seg(15, 3843, 3879)]);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]?.detail).toContain('1:03:42');
+  });
   it('does not count "I\'ll move on"', () => {
     expect(checkUncoveredMotions([utt(150, "I'll move on to the next item")], segs)).toEqual([]);
   });

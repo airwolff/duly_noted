@@ -86,8 +86,11 @@ export function checkUncoveredMotions(
   const flags: QualityFlag[] = [];
   for (const u of utterances) {
     const sec = Math.floor(u.start / 1000);
-    if (sec < first || sec > last) continue;
-    if (segments.some((s) => sec >= s.start_time_seconds && sec <= s.end_time_seconds)) continue;
+    // Coverage is judged at the utterance midpoint: a motion that only starts in a
+    // segment's last second is not part of that segment.
+    const mid = Math.floor((u.start + Math.max(u.start, u.end)) / 2000);
+    if (mid < first || mid > last) continue;
+    if (segments.some((s) => mid >= s.start_time_seconds && mid <= s.end_time_seconds)) continue;
     if (!MOTION_PATTERN.test(u.text)) continue;
     flags.push({
       check: 'uncovered-motion',
