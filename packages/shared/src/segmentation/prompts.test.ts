@@ -8,7 +8,7 @@ describe('STEP_1_SYSTEM_PROMPT', () => {
     'Adjournment and entering or leaving executive session are always PROCEDURE',
     'mark a DISCUSSION at each clear topic shift',
     'about 20 minutes',
-    "Each item the chair or a report-giver announces opens a new chapter, even in the middle of a manager's report.",
+    "Each substantive item the chair or a report-giver announces opens a new chapter, even in the middle of a manager's report.",
     'Discussion that continues after the result is announced belongs to a new chapter, not the VOTE chapter.',
   ])('contains the rule %j', (phrase) => {
     expect(STEP_1_SYSTEM_PROMPT).toContain(phrase);

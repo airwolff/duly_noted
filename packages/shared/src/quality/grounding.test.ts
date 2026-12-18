@@ -207,7 +207,27 @@ describe('checkUngroundedTerms tuning (baseline false positives)', () => {
     expect(severity('a credit of $1,739')).toBe('warn');
     expect(severity('a credit of $17.39')).toBe('warn');
     expect(severity('a credit of $12,345')).toBe('high');
-    expect(severity('a credit of $173.95')).toBe('high');
+    expect(severity('a credit of $173.95')).toBe('warn');
+  });
+  it('leaves two-digit cents out of the severity count', () => {
+    const severity = (text: string) => run(text, ['nothing numeric here'])[0]?.severity;
+    expect(severity('a refund of $173.95')).toBe('warn');
+    expect(severity('a credit of $9,277.50')).toBe('warn');
+    expect(severity('a land value of $248,200')).toBe('high');
+    // Not cents: three digits after the point count in full.
+    expect(severity('an appropriation of $740.490')).toBe('high');
+  });
+  it('matches a long number whose digits agree when only the punctuation differs', () => {
+    expect(run('increase the appropriation to $740,490', ['to $740.490 to reflect'])).toEqual([]);
+  });
+  it('still flags a rebuilt figure whose digits differ', () => {
+    const flags = run('amended from $739,490', ['from $739.90 to $740.490']);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]?.severity).toBe('high');
+  });
+  it('does not conflate short numbers that differ only by punctuation', () => {
+    expect(run('a rate of 1.5', ['a rate of 15'])).toHaveLength(1);
+    expect(run('a rate of 15', ['a rate of 1.5'])).toHaveLength(1);
   });
 });
 

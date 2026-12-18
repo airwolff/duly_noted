@@ -954,6 +954,7 @@ describe('shiftVoteResultMarkers', () => {
     'Section 3-2',
     "by unanimous consent we'll take item 7",
     'all in favor of the park',
+    'all in favorable conditions the work goes faster',
     'Next item is the comp plan.',
   ])('does not match %j', (text) => {
     expect(VOTE_RESULT_PATTERN.test(text)).toBe(false);

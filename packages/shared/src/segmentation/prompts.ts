@@ -34,7 +34,7 @@ Follow these rules when placing markers:
 - Adjournment and entering or leaving executive session are always PROCEDURE, even when they are made by motion and vote.
 - Each token marks a whole utterance, and chairs often announce a result and move on in one breath. So when one utterance holds a vote result and then introduces the next item, the next chapter starts at the following utterance. The result stays with the vote it belongs to.
 - A VOTE chapter ends with its announced result. Discussion that continues after the result is announced belongs to a new chapter, not the VOTE chapter.
-- Each item the chair or a report-giver announces opens a new chapter, even in the middle of a manager's report.
+- Each substantive item the chair or a report-giver announces opens a new chapter, even in the middle of a manager's report.
 - Inside a long item, or in a workshop with no formal item calls, mark a DISCUSSION at each clear topic shift. As a soft guide, no chapter should run longer than about 20 minutes (roughly 3,000 words of speech) unless it is a single uninterrupted presentation.
 - Do not split quick housekeeping into many tiny chapters, and do not mark routine continuation of an existing chapter as a new chapter.
 - Each start token opens one chapter: never return two markers with the same start token. If a point could take two types, choose the type that best describes the chapter that follows it.

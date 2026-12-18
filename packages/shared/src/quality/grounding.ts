@@ -70,13 +70,35 @@ const MONTHS = [
 ] as const;
 
 /**
- * A missing number with at least this many digits (separators stripped) is
- * high: ASR mangles short numbers, but a long figure that is not in the
- * transcript is likely rebuilt ("$739.90" written as "$739,490"). The
- * 2026-12-18 baseline's long-number flags were 1 real and 5 false positives,
- * the same at 4 or 5 digits; 5 is the brief's fallback for more than 3.
+ * A missing number with at least this many integer digits is high: ASR
+ * mangles short numbers, but a long figure that is not in the transcript is
+ * likely rebuilt ("$739.90" written as "$739,490"). Two digits after a final
+ * point are cents and are not counted; any other digits are.
  */
 export const HIGH_NUMBER_MIN_DIGITS = 5;
+
+/**
+ * Numbers with at least this many digits also match on their digits alone,
+ * so "$740,490" finds a transcript's "$740.490". Shorter numbers match
+ * exactly, so "1.5" and "15" stay distinct.
+ */
+const DIGITS_MATCH_MIN_DIGITS = 4;
+
+function digitsOnly(n: string): string {
+  return n.replace(/[,.]/g, '');
+}
+
+/** The digit count used for severity: integer part only when the number ends in cents. */
+function severityDigits(n: string): number {
+  return digitsOnly(n.replace(/\.\d{2}$/, '')).length;
+}
+
+function addNumber(set: Set<string>, raw: string): void {
+  const n = normalizeNumber(raw);
+  set.add(n);
+  const digits = digitsOnly(n);
+  if (digits.length >= DIGITS_MATCH_MIN_DIGITS) set.add(digits);
+}
 
 const NUMBER_PATTERN = /\d+(?:,\d{3})*(?:\.\d+)?/g;
 
@@ -156,7 +178,7 @@ function addWords(set: Set<string>, text: string): void {
       set.add(stem(w));
     }
   }
-  for (const m of text.matchAll(NUMBER_PATTERN)) set.add(normalizeNumber(m[0]));
+  for (const m of text.matchAll(NUMBER_PATTERN)) addNumber(set, m[0]);
 }
 
 export function buildHaystack(texts: string[], metadata: QualityMetadata): Set<string> {
@@ -193,10 +215,14 @@ export function checkUngroundedTerms(args: {
     const pool = isMonth && monthHaystack ? monthHaystack : haystack;
     // Months match exactly; other words also match on their stem.
     if (pool.has(key) || (!isMonth && pool.has(stem(key)))) continue;
+    const isNumber = /^\d/.test(key);
+    if (isNumber) {
+      const digits = digitsOnly(key);
+      if (digits.length >= DIGITS_MATCH_MIN_DIGITS && pool.has(digits)) continue;
+    }
     // ASR writes numbers loosely ("$740.490", "Section 4056A"), so a short
     // missing number is worth a look but is not presumed invented.
-    const isNumber = /^\d/.test(key);
-    const isShortNumber = isNumber && key.replace(/[^0-9]/g, '').length < HIGH_NUMBER_MIN_DIGITS;
+    const isShortNumber = isNumber && severityDigits(key) < HIGH_NUMBER_MIN_DIGITS;
     flags.push({
       check: 'ungrounded-term',
       severity: isShortNumber ? 'warn' : 'high',

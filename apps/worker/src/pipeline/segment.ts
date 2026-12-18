@@ -80,7 +80,7 @@ export const LONG_CHAPTER_SECONDS = 1800;
  * count needs a vote word before it, or three parts (4-0-0).
  */
 export const VOTE_RESULT_PATTERN =
-  /\ball (?:those )?in favou?r(?: of (?:the )?(?:motion|amendment|article|warrant|minutes|item)\b|(?! of))|\bmotion (?:carries|carried|passes|passed|fails|failed)\b|\b(?:carries|carried|passes|passed|fails|failed|approved)\s+(?:unanimously|\d{1,2}\s*(?:-|to)\s*\d{1,2})\b|\bunanimously\b|\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,2}\b|\bayes? have it\b|\b(?:vote|votes|tally) (?:is|was|of) \d{1,2}\s*(?:-|to)\s*\d{1,2}\b/i;
+  /\ball (?:those )?in favou?r(?: of (?:the )?(?:motion|amendment|article|warrant|minutes|item)\b|\b(?! of))|\bmotion (?:carries|carried|passes|passed|fails|failed)\b|\b(?:carries|carried|passes|passed|fails|failed|approved)\s+(?:unanimously|\d{1,2}\s*(?:-|to)\s*\d{1,2})\b|\bunanimously\b|\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,2}\b|\bayes? have it\b|\b(?:vote|votes|tally) (?:is|was|of) \d{1,2}\s*(?:-|to)\s*\d{1,2}\b/i;
 
 /**
  * Only the start of an utterance is tested. In a merged utterance the result
