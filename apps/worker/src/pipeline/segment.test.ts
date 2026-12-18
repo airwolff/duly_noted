@@ -939,6 +939,9 @@ describe('shiftVoteResultMarkers', () => {
     'All those in favour say aye',
     'The motion failed.',
     'The vote is 3 to 2.',
+    'all in favor of the amendment',
+    'all in favor of the motion',
+    'All those in favor of the article say aye',
   ])('matches the vote result %j', (text) => {
     expect(VOTE_RESULT_PATTERN.test(text)).toBe(true);
   });

@@ -74,11 +74,13 @@ export const LONG_CHAPTER_SECONDS = 1800;
 /**
  * A spoken vote call or result. When the utterance that opens a chapter
  * matches this and the chapter before it is a VOTE, the result belongs to
- * the vote. Bare number ranges ("2 to 3 minutes", "the 24-25 budget") do not
- * match: a count needs a vote word before it, or three parts (4-0-0).
+ * the vote. "All in favor of" counts only before a motion, amendment,
+ * article, warrant, minutes or item, not "all in favor of the park". Bare
+ * number ranges ("2 to 3 minutes", "the 24-25 budget") do not match: a
+ * count needs a vote word before it, or three parts (4-0-0).
  */
 export const VOTE_RESULT_PATTERN =
-  /\ball (?:those )?in favou?r\b(?! of)|\bmotion (?:carries|carried|passes|passed|fails|failed)\b|\b(?:carries|carried|passes|passed|fails|failed|approved)\s+(?:unanimously|\d{1,2}\s*(?:-|to)\s*\d{1,2})\b|\bunanimously\b|\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,2}\b|\bayes? have it\b|\b(?:vote|votes|tally) (?:is|was|of) \d{1,2}\s*(?:-|to)\s*\d{1,2}\b/i;
+  /\ball (?:those )?in favou?r(?: of (?:the )?(?:motion|amendment|article|warrant|minutes|item)\b|(?! of))|\bmotion (?:carries|carried|passes|passed|fails|failed)\b|\b(?:carries|carried|passes|passed|fails|failed|approved)\s+(?:unanimously|\d{1,2}\s*(?:-|to)\s*\d{1,2})\b|\bunanimously\b|\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,2}\b|\bayes? have it\b|\b(?:vote|votes|tally) (?:is|was|of) \d{1,2}\s*(?:-|to)\s*\d{1,2}\b/i;
 
 /**
  * Only the start of an utterance is tested. In a merged utterance the result
