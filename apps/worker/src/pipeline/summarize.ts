@@ -242,16 +242,21 @@ export async function runSummarizationOnce(deps: SummarizeDeps): Promise<Summari
       grounding,
     );
     // Without grounding there is no full source to check against, so no line.
-    if (grounding) {
-      logQualityFlags({
-        meetingId: meeting.id,
-        stage: 'summary',
-        flags: checkSummary({
-          summary,
-          sourceText: grounding.sourceText,
-          metadata: grounding.metadata,
-        }),
-      });
+    // Diagnostic only: a failure here must never fail the meeting.
+    try {
+      if (grounding) {
+        logQualityFlags({
+          meetingId: meeting.id,
+          stage: 'summary',
+          flags: checkSummary({
+            summary,
+            sourceText: grounding.sourceText,
+            metadata: grounding.metadata,
+          }),
+        });
+      }
+    } catch {
+      console.warn(`quality-flags-failed meeting_id=${meeting.id} stage=summary`);
     }
 
     const { error: completeErr } = await deps.supabase.rpc('complete_summarization', {

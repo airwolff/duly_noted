@@ -729,17 +729,22 @@ export async function runSegmentationOnce(deps: SegmentDeps): Promise<SegmentOut
     const utterances = await downloadTranscript(deps.supabase, meeting.transcript_url);
     const result = await segmentTranscript(deps.callStructured, meeting.id, utterances, metadata);
     const { segments } = result;
-    logQualityFlags({
-      meetingId: meeting.id,
-      stage: 'segments',
-      flags: checkSegments({
-        utterances: result.utterances,
-        segments,
-        metadata,
+    // Diagnostic only: a failure here must never fail the meeting.
+    try {
+      logQualityFlags({
+        meetingId: meeting.id,
+        stage: 'segments',
+        flags: checkSegments({
+          utterances: result.utterances,
+          segments,
+          metadata,
+          executiveSessionUnclosed: result.executiveSessionUnclosed,
+        }),
         executiveSessionUnclosed: result.executiveSessionUnclosed,
-      }),
-      executiveSessionUnclosed: result.executiveSessionUnclosed,
-    });
+      });
+    } catch {
+      console.warn(`quality-flags-failed meeting_id=${meeting.id} stage=segments`);
+    }
 
     const { error: completeErr } = await deps.supabase.rpc('complete_segmentation', {
       p_meeting_id: meeting.id,
